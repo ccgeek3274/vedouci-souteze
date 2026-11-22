@@ -7,11 +7,15 @@ import { useCompetition } from './CompetitionLayout';
 import { RichEditor } from '../../components/RichEditor';
 import { RefPicker, refOptions } from '../../components/RefPicker';
 import { downloadBlob, SAVE_TEXT, saveTagClass, SavepointsCard, useBulletinDraft } from '../../bulletin/draft';
-import { loadRoundCz, refreshRoundCz, roundInput } from '../../bulletin/roundLoad';
+import { loadCzElo, loadRoundCz, refreshRoundCz, roundInput } from '../../bulletin/roundLoad';
 import { buildRoundDocxBlob } from '../../bulletin/roundDocx';
 import { buildRoundPdfBlob, roundPdfPageMap } from '../../bulletin/roundPdf';
 import { paginate, type PageMap } from '../../bulletin/paginate';
-import { todayIso } from '../../../../shared/bulletin/initial';
+import { issueDate, todayIso } from '../../../../shared/bulletin/initial';
+import {
+  detectEloMode, ELO_MODE_KEYS, ELO_MODES, eloTeams, isEloMode, parseSmXml, roundElo, xmlEloMap,
+  type EloMap, type EloMode, type EloSource,
+} from '../../../../shared/bulletin/elo';
 import {
   buildRoundModel, FONT_PTS, normalizeRoundConfig, parseRoundSnapshot, PROFILE_KEYS, PROFILES, REF_LABEL, STAND_HDRS,
   type RoundConfig, type RoundSnapshot,
@@ -29,6 +33,31 @@ const readPrefs = (): Partial<RoundConfig> => {
 const writePrefs = (c: RoundConfig) => {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify({ profile: c.profile, fontPt: c.fontPt, withRef: c.withRef })); } catch { /* private mode */ }
 };
+
+// Type of rating chosen by hand, per competition and browser (as sscr-zpravodaj): { competition id: 'fc' | 'f' | 'c' }.
+const ELO_MODE_KEY = 'vs_elo_mode';
+const eloModeMap = (): Record<string, unknown> => {
+  try { return JSON.parse(localStorage.getItem(ELO_MODE_KEY) ?? '{}') ?? {}; } catch { return {}; }
+};
+const saveEloMode = (compId: string, mode: EloMode) => {
+  try { localStorage.setItem(ELO_MODE_KEY, JSON.stringify({ ...eloModeMap(), [compId]: mode })); } catch { /* private mode */ }
+};
+
+// Ratings in the document: the source (loaded sources stay in memory, switching does not reload) and the type.
+type EloState = {
+  sel: EloSource;
+  cz: { now: EloMap; label: string } | null;
+  xml: { now: EloMap; label: string } | null;
+  mode: EloMode | null; // null with a loaded source = not detected → the user picks
+  info: string; // how the type was chosen
+};
+const ELO_NONE: EloState = { sel: 'kolo', cz: null, xml: null, mode: null, info: '' };
+const ELO_SOURCES: { key: EloSource; label: string; title: string }[] = [
+  { key: 'kolo', label: 'Z kola', title: 'Ratingy z výsledků kola (k datu partie)' },
+  { key: 'cz', label: 'chess.cz (dnes)', title: 'Aktuální ela ze soupisek na chess.cz' },
+  { key: 'xml', label: 'XML', title: 'Ela ze soupisek v XML exportu ze Swiss-Manageru' },
+];
+const ELO_TITLES: Record<EloMode, string> = { fc: 'FIDE, kdo ho nemá, dostane národní', f: 'Jen FIDE (bez FIDE ela 0)', c: 'Jen národní (bez národního ela 0)' };
 
 // Column widths are measured in the document font (Calibri, else the metrically identical Carlito from /fonts).
 let canvas: HTMLCanvasElement | null = null;
@@ -69,23 +98,40 @@ export function RoundBulletin({ nr }: { nr: number }) {
   const [refEdits, setRefEdits] = useState<Record<string, string>>({});
   const [refsDirty, setRefsDirty] = useState(false); // edits not in any save point yet
   const [frozen, setFrozen] = useState<{ standings: unknown[]; label: string; at: number } | null>(null);
+  // Replaced ratings: page state too, frozen only in save points.
+  const [elo, setElo] = useState<EloState>(ELO_NONE);
+  const [eloDirty, setEloDirty] = useState(false);
+  const [eloMsg, setEloMsg] = useState<{ text: string; ask?: boolean } | null>(null);
+  const [eloBusy, setEloBusy] = useState('');
+  const xmlInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!refsDirty) return;
+    if (!refsDirty && !eloDirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [refsDirty]);
+  }, [refsDirty, eloDirty]);
+  const eloNow = elo.sel === 'cz' ? elo.cz : elo.sel === 'xml' ? elo.xml : null;
 
   const draft = useBulletinDraft(c.id, `round-${nr}`, (raw) => normalizeRoundConfig(raw, readPrefs()), {
     snapshot: (): RoundSnapshot | null => (model && cz.data
-      ? { standings: frozen?.standings ?? asArray(cz.data.table as unknown[]), refs: Object.fromEntries(model.matches.map((m) => [m.key, m.ref])) }
+      ? {
+        standings: frozen?.standings ?? asArray(cz.data.table as unknown[]), refs: Object.fromEntries(model.matches.map((m) => [m.key, m.ref])),
+        ...(elo.sel !== 'kolo' && eloNow && elo.mode
+          ? { elo: { src: elo.sel, label: eloNow.label, mode: elo.mode, now: roundElo(cz.data.results, eloNow.now) } } : {}),
+      }
       : null),
-    onSavepoint: () => setRefsDirty(false),
+    onSavepoint: () => { setRefsDirty(false); setEloDirty(false); },
     onRestore: (raw, sp) => {
       const snap = parseRoundSnapshot(raw);
       setRefEdits(snap?.refs ?? {});
       setFrozen(snap ? { standings: snap.standings, label: sp.label, at: sp.created_at } : null);
       setRefsDirty(false);
+      const e = snap?.elo;
+      setElo((x) => (e
+        ? { ...x, sel: e.src, [e.src]: { now: e.now, label: e.label }, mode: e.mode, info: `ze save pointu „${sp.label || 'bez názvu'}“` }
+        : { ...x, sel: 'kolo', mode: null, info: '' }));
+      setEloMsg(null);
+      setEloDirty(false);
     },
   });
   const { stored, cfg, error, setError } = draft;
@@ -100,9 +146,11 @@ export function RoundBulletin({ nr }: { nr: number }) {
 
   const model = useMemo(
     () => (cfg && cz.data && refsQ.data
-      ? buildRoundModel(roundInput(detail, cz.data, nr, refsQ.data.assignments, todayIso()), cfg, { refs: refEdits, standings: frozen?.standings })
+      ? buildRoundModel(roundInput(detail, cz.data, nr, refsQ.data.assignments, todayIso()), cfg, {
+        refs: refEdits, standings: frozen?.standings, elo: eloNow && elo.mode ? { now: eloNow.now, mode: elo.mode } : null,
+      })
       : null),
-    [cfg, cz.data, refsQ.data, detail, nr, refEdits, frozen],
+    [cfg, cz.data, refsQ.data, detail, nr, refEdits, frozen, eloNow, elo.mode],
   );
   const contactsOf = useMemo(() => new Map(detail.teams.map((t) => [t.id, refOptions(t.contacts)])), [detail.teams]);
   const lay = useMemo(() => (model ? matchLayout(model.matches, model.fontPt, measure) : null), [model, fontReady]);
@@ -160,6 +208,60 @@ export function RoundBulletin({ nr }: { nr: number }) {
     await refreshRoundCz(c.chesscz_comp_id, nr, cz.data);
     await qc.invalidateQueries({ queryKey: ['round-cz', c.id] });
   };
+
+  // ── Ratings: Z kola · chess.cz (dnes) · XML, type FIDE/Národní · FIDE · Národní ──
+  /** A source was loaded: the type chosen before for the competition, else detected, else the user picks. */
+  const finishElo = (src: 'cz' | 'xml', now: EloMap, label: string, note = '') => {
+    const saved = eloModeMap()[c.id];
+    const det = detectEloMode(cz.data?.results ?? [], now);
+    const mode = isEloMode(saved) ? saved : det.mode;
+    setElo((x) => ({
+      ...x, sel: src, [src]: { now, label }, mode,
+      info: isEloMode(saved) ? 'vaše volba pro tuto soutěž' : det.mode ? `rozpoznáno z ratingů v zápasech (${Math.max(det.fide, det.cze)} z ${det.fide + det.cze})` : '',
+    }));
+    const text = [note, mode ? '' : 'Z dat nelze poznat, které elo soutěž používá — vyberte typ.'].filter(Boolean).join(' ');
+    setEloMsg(text ? { text, ask: true } : null);
+    setEloDirty(true);
+  };
+  const loadCz = async () => {
+    if (!c.chesscz_comp_id || !cz.data) return;
+    if (!eloTeams(cz.data.results).length) { setEloMsg({ text: 'Kolo zatím nemá sestavy — není co aktualizovat.', ask: true }); return; }
+    setEloMsg(null);
+    try {
+      const now = await loadCzElo(c.chesscz_comp_id, cz.data.results, setEloBusy);
+      finishElo('cz', now, `chess.cz k ${issueDate(todayIso())}`);
+    } catch (e) {
+      setEloMsg({ text: `Ela z chess.cz se nepodařilo načíst: ${apiErrorText(e) ?? e}`, ask: true });
+    } finally {
+      setEloBusy('');
+    }
+  };
+  const loadXml = async (file: File | undefined) => {
+    if (!file || !cz.data) return;
+    try {
+      const sm = parseSmXml(await file.text());
+      const r = xmlEloMap(sm.players, cz.data.results);
+      if (!r.total) { setEloMsg({ text: 'Kolo zatím nemá sestavy — není co aktualizovat.', ask: true }); return; }
+      if (!r.matched) { setEloMsg({ text: `V XML (${sm.name || file.name}) není žádný hráč z tohoto kola — jiná soutěž?`, ask: true }); return; }
+      finishElo('xml', r.now, `XML ${file.name}${sm.name ? ` (${sm.name})` : ''}`,
+        r.missing.length ? `Z XML spárováno ${r.matched} z ${r.total} hráčů; bez ela z XML (ponecháno z kola): ${r.missing.join(', ')}.` : '');
+    } catch (e) {
+      setEloMsg({ text: `Chyba XML: ${e instanceof Error ? e.message : e}`, ask: true });
+    }
+  };
+  const setEloSource = (src: EloSource) => {
+    if (src === 'kolo') { setElo((x) => ({ ...x, sel: 'kolo' })); setEloMsg(null); setEloDirty(true); }
+    else if (src === 'cz') { if (elo.cz) finishElo('cz', elo.cz.now, elo.cz.label); else void loadCz(); }
+    else if (elo.xml) finishElo('xml', elo.xml.now, elo.xml.label);
+    else xmlInput.current?.click();
+  };
+  const setEloMode = (mode: EloMode) => {
+    saveEloMode(c.id, mode);
+    setElo((x) => ({ ...x, mode, info: 'vaše volba pro tuto soutěž' }));
+    setEloMsg(null);
+    setEloDirty(true);
+  };
+  const eloLoaded = !!(elo.cz || elo.xml);
 
   const entered = model ? model.matches.filter((m) => m.score).length : 0;
   const isEdited = (m: { key: string; ref: string; assigned: string }) => refEdits[m.key] !== undefined && m.ref.trim() !== m.assigned;
@@ -220,7 +322,44 @@ export function RoundBulletin({ nr }: { nr: number }) {
                 <li><span className={`tag ${model.standings.length ? 'ok' : 'bad'}`}>{!model.standings.length ? 'chybí' : frozen ? 'save point' : 'chess.cz'}</span> Pořadí družstev</li>
                 <li><span className={`tag${refsDirty ? ' warn' : ''}`}>{overridden ? `${overridden} přepsáno` : 'nominace'}</span> Rozhodčí
                   {refsDirty && <span className="muted"> — změny nejsou v žádném save pointu</span>}</li>
+                <li><span className={`tag${eloDirty ? ' warn' : ''}`}>{elo.sel === 'kolo' ? 'z kola' : elo.mode ? ELO_MODES[elo.mode] : 'vyberte typ'}</span> Ela hráčů
+                  <div className="muted">
+                    {elo.sel === 'kolo' ? 'z výsledků kola (k datu partie)' : `${eloNow?.label ?? ''}${elo.info ? ` — ${elo.info}` : ''}`}
+                    {eloDirty && ' — změny nejsou v žádném save pointu'}
+                  </div></li>
               </ul>
+            )}
+            {model && (
+              <div className="bulletin-bar elo-bar">
+                {!eloLoaded ? (
+                  <>
+                    <button className="btn btn-small" disabled={!!eloBusy || cz.isFetching} onClick={loadCz} title="Načte aktuální ela hráčů kola ze soupisek na chess.cz">
+                      {eloBusy ? `Načítám ${eloBusy}…` : 'Aktualizuj elo'}
+                    </button>
+                    <button className="btn btn-small" disabled={!!eloBusy} onClick={() => xmlInput.current?.click()} title="Ela ze soupisek v XML exportu ze Swiss-Manageru">Nahrát XML (Swiss-Manager)…</button>
+                  </>
+                ) : (
+                  <>
+                    <span className="segmented segmented-sm" title="Odkud se berou ela hráčů">
+                      {ELO_SOURCES.map((s) => (
+                        <button key={s.key} className={elo.sel === s.key ? 'active' : ''} title={s.title} disabled={!!eloBusy} onClick={() => setEloSource(s.key)}>
+                          {s.key === 'cz' && eloBusy ? 'Načítám…' : s.label}
+                        </button>
+                      ))}
+                    </span>
+                    {elo.sel !== 'kolo' && (
+                      <span className="segmented segmented-sm" title="Které elo se v soutěži používá">
+                        {ELO_MODE_KEYS.map((k) => <button key={k} className={elo.mode === k ? 'active' : ''} title={ELO_TITLES[k]} onClick={() => setEloMode(k)}>{ELO_MODES[k]}</button>)}
+                      </span>
+                    )}
+                    <button className="btn btn-small" onClick={() => xmlInput.current?.click()} title="Ela ze soupisek v XML exportu ze Swiss-Manageru">Nahrát XML…</button>
+                  </>
+                )}
+                <input ref={xmlInput} type="file" accept=".xml,text/xml,application/xml" hidden
+                  onChange={(e) => { void loadXml(e.target.files?.[0]); e.target.value = ''; }} />
+                {eloBusy && eloLoaded && <span className="helper-text">Načítám {eloBusy}…</span>}
+                {eloMsg && <span className={eloMsg.ask ? 'elo-msg warn' : 'elo-msg'}>{eloMsg.text}</span>}
+              </div>
             )}
             {frozen && (
               <div className="bulletin-bar">
@@ -239,7 +378,7 @@ export function RoundBulletin({ nr }: { nr: number }) {
             )}
           </div>
         </div>
-        <SavepointsCard draft={draft} hint="Koncept (ukládá se průběžně): datum, vzhled, písmo a text Různé. Save point navíc zmrazí pořadí družstev (celé řádky z chess.cz) a všechny rozhodčí kola; obnovení je vrátí. Výsledky se načtou vždy aktuální." />
+        <SavepointsCard draft={draft} hint="Koncept (ukládá se průběžně): datum, vzhled, písmo a text Různé. Save point navíc zmrazí pořadí družstev (celé řádky z chess.cz), všechny rozhodčí kola a aktualizovaná ela; obnovení je vrátí. Výsledky se načtou vždy aktuální." />
       </div>
 
       {!model || !lay || !sl ? (

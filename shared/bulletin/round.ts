@@ -6,6 +6,7 @@ import { czDateIso } from './source';
 import { deltaBlocks, type DeltaOp, type RichBlock } from './rich';
 import { issueDate, todayIso } from './initial';
 import { refKey } from '../schedule';
+import { applyElo, isEloMode, type EloMap, type EloMode } from './elo';
 
 // ── Config (stored as bulletins.config, key 'round-N') ──────────────────────────────────────────
 
@@ -26,14 +27,20 @@ export type RoundConfig = {
  * Data frozen in a save point (never in the draft): the standings as chess.cz returned them (whole rows) and every
  * referee of the round as printed (home team key → name). Stored as `snapshot` next to the config of the save point.
  */
-export type RoundSnapshot = { standings: unknown[]; refs: Record<string, string> };
+export type RoundSnapshot = { standings: unknown[]; refs: Record<string, string>; elo?: SnapshotElo };
+/** Replaced ratings as printed (only the round's players); absent = ratings from the round. */
+export type SnapshotElo = { src: 'cz' | 'xml'; label: string; mode: EloMode; now: EloMap };
 
 export function parseRoundSnapshot(raw: unknown): RoundSnapshot | null {
   const s = (raw && typeof raw === 'object' ? (raw as Record<string, any>).snapshot : null) as Record<string, any> | null;
   if (!s || typeof s !== 'object' || !Array.isArray(s.standings)) return null;
   const refs: Record<string, string> = {};
   if (s.refs && typeof s.refs === 'object') for (const [k, v] of Object.entries(s.refs)) if (typeof v === 'string') refs[k] = v;
-  return { standings: s.standings, refs };
+  const e = s.elo as Record<string, any> | undefined;
+  const elo = e && (e.src === 'cz' || e.src === 'xml') && isEloMode(e.mode) && e.now && typeof e.now === 'object'
+    ? { src: e.src as 'cz' | 'xml', label: typeof e.label === 'string' ? e.label : '', mode: e.mode, now: e.now as EloMap }
+    : undefined;
+  return { standings: s.standings, refs, ...(elo ? { elo } : {}) };
 }
 
 export function defaultRoundConfig(prefs: Partial<Pick<RoundConfig, 'profile' | 'fontPt' | 'withRef'>> = {}): RoundConfig {
@@ -64,7 +71,7 @@ export type CzGame = {
   homePlayerName?: string | null; awayPlayerName?: string | null;
   homePlayerRating?: number | null; awayPlayerRating?: number | null;
   homePlayerResult?: number | null; awayPlayerResult?: number | null;
-  gameForfeited?: number | null; awayPlayerId?: number | null;
+  gameForfeited?: number | null; homePlayerId?: number | null; awayPlayerId?: number | null;
 };
 export type CzMatch = {
   homeTeamId?: number | null; awayTeamId?: number | null;
@@ -309,15 +316,16 @@ export function noResultsText(kolo: number, nr: { date?: string; partial?: boole
 
 const yy = (s: string) => String(parseInt(s, 10) % 100).padStart(2, '0');
 
-/** Overrides of the live data: referees edited in the preview, standings from a restored save point. */
-export type RoundOverrides = { refs?: Record<string, string>; standings?: unknown[] | null };
+/** Overrides of the live data: referees edited in the preview, standings from a restored save point, replaced ratings. */
+export type RoundOverrides = { refs?: Record<string, string>; standings?: unknown[] | null; elo?: { now: EloMap; mode: EloMode } | null };
 
 export function buildRoundModel(inp: RoundInput, cfg: RoundConfig, ov: RoundOverrides = {}): RoundModel {
   const d: ProfileData = { kolo: inp.kolo, compName: inp.compName, regionName: inp.regionName, season: inp.season };
   const p = profileOf(cfg.profile);
   const warnings = [...(inp.warnings ?? [])];
 
-  const mg = mergeRound(inp.results, inp.planned?.matches, inp.rosters);
+  const results = ov.elo ? applyElo(inp.results, ov.elo.now, ov.elo.mode) : inp.results;
+  const mg = mergeRound(results, inp.planned?.matches, inp.rosters);
   let noResults: string | null = null;
   if (!inp.results.length) noResults = noResultsText(inp.kolo, { date: inp.planned?.date });
   else if (mg.missing.length) noResults = noResultsText(inp.kolo, { partial: true, missing: mg.missing, total: mg.matches.length });

@@ -9,6 +9,7 @@ import { parseCzSchedule, parseCzTable } from '../../../shared/bulletin/source';
 import { signatureName } from '../../../shared/bulletin/initial';
 import { needsAwayRoster, scheduleRound, type CzMatch, type RoundInput } from '../../../shared/bulletin/round';
 import { pairCzTeams } from '../../../shared/schedule';
+import { eloTeams, missingIds, rosterElo, type EloMap } from '../../../shared/bulletin/elo';
 
 export type RoundCz = {
   details: { compName?: string; regionName?: string; compManagerName?: string } | null;
@@ -71,4 +72,23 @@ export function roundInput(detail: CompetitionDetail, cz: RoundCz, nr: number, a
     standingsLater: dates.some((r) => r.nr > nr && /^\d{4}-\d{2}-\d{2}/.test(r.date) && r.date <= today),
     warnings,
   };
+}
+
+/**
+ * Today's ratings of the round's players: rosters of the teams with line-ups (cached 1 h), players missing there
+ * (guests, removed) one by one from /members/{id}/cze. Not found (404) keeps the rating from the round; chess.cz
+ * unavailable aborts (no point in more requests).
+ */
+export async function loadCzElo(compId: number, results: CzMatch[], onProgress: (t: string) => void = () => {}): Promise<EloMap> {
+  const now: EloMap = {};
+  for (const t of eloTeams(results)) {
+    onProgress(`soupiska ${t.name}`);
+    rosterElo(await chessczGet(`/competitions/${compId}/team/${t.id}/roster`), now);
+  }
+  for (const id of missingIds(results, now)) {
+    onProgress(`hráč ${id}`);
+    const p = (await chessczGet(`/members/${id}/cze`)) as { czeStdElo?: number | null; fideStdElo?: number | null } | null;
+    if (p) now[String(id)] = { c: Number(p.czeStdElo) || 0, f: Number(p.fideStdElo) || 0 };
+  }
+  return now;
 }

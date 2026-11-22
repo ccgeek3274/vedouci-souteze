@@ -455,3 +455,8 @@ table.pub-current { outline: 2px solid var(--danger); outline-offset: -1px; }
 .ref-cell .rdoc-pick { display: flex; align-items: center; width: 100%; }
 .ref-cell .rdoc-pick input { flex: 1; min-width: 0; }
 .bstate { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-left: 6px; font-size: 12.5px; }
+.elo-bar { margin-top: 10px; gap: 8px 10px; }
+.segmented-sm button { height: 26px; padding: 0 10px; }
+.segmented button:disabled { cursor: default; opacity: .6; }
+.elo-msg { font-size: 12.5px; color: var(--muted); }
+.elo-msg.warn { color: oklch(0.45 0.11 60); }

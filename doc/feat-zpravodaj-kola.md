@@ -45,6 +45,21 @@ Záložka **Zpravodaje** má v hlavičce přepínač *Úvodní · 1. kolo · 2. 
   Stejný mechanismus má od 30. 10. 2026 i úvodní zpravodaj (`doc/feat-zpravodaj.md`).
 - Nastavení ve dvou řádcích: datum, rozhodčí, stažení / Vzhled, Písmo (na jeden řádek se nevešly).
 
+- **Aktualizace ela** (port `sscr-zpravodaj/docs/elo-zdroje-handoff.md`, `shared/bulletin/elo.ts`): v kartě Zdroj dat
+  *Aktualizuj elo* / *Nahrát XML (Swiss-Manager)…*, pak přepínač **zdroje** *Z kola · chess.cz (dnes) · XML* a **typu**
+  *FIDE/Národní · FIDE · Národní*.
+  - *Z kola* = ratingy z `/round/N/matches` (k datu partie), výchozí. *chess.cz (dnes)* = soupisky družstev se sestavou
+    (`/team/{id}/roster`, cache 1 h), chybějící hráči z `/members/{id}/cze`. *XML* = `<list>` z exportu SM, páruje se podle
+    ID ČR (`<code>` = `playerId`), jinak podle jednoznačného jména (`nameKey`: bez diakritiky a ml./st.).
+  - Typ: uložená volba pro soutěž (localStorage `vs_elo_mode`, per prohlížeč jako v sscr-zpravodaj), jinak odhad
+    `detectEloMode` (blízkost ratingu v zápase, ≥ 80 % z ≥ 3 hlasů), jinak výzva k ruční volbě (do té doby ela z kola).
+  - Nahrazení `applyElo` nad `/matches` před sloučením s rozpisem; hráč bez dat a „-“ si nechá rating z kola.
+  - Načtené zdroje drží stránka, přepínání bez nového načítání. Stejně jako přepsaní rozhodčí jsou ela jen stav stránky
+    a zmrazí je **save point** (`RoundSnapshot.elo`: zdroj, popis, typ a ela jen hráčů kola) — co bylo rozesláno, jde
+    obnovit i bez XML souboru. Save point bez `elo` obnoví ela z kola. Neuložená změna → „změny nejsou v žádném save
+    pointu“ + varování při zavření okna.
+  - Nedostupné chess.cz (ne 404) načítání ela přeruší; 404 hráče nechá rating z kola.
+
 ## Oproti sscr-zpravodaj vynecháno
 - Výběr soutěže / historie / cache v localStorage (soutěž je daná, cache drží proxy).
 - Velikost písma po úsecích v Různé (tlačítka 9–16 pt) — editor aplikace má B/I/U, seznamy a odkazy; velikost je jedna (přepínač Písmo).
@@ -61,4 +76,4 @@ Záložka **Zpravodaje** má v hlavičce přepínač *Úvodní · 1. kolo · 2. 
 ## Kód
 `shared/bulletin/round.ts` (konfigurace, výsledky, profily, model), `shared/bulletin/roundLayout.ts` (šířky sloupců,
 měření injektované — v prohlížeči canvas s DocFont), `web/src/bulletin/{roundLoad,roundDocx,roundPdf,draft}.ts(x)`,
-`web/src/pages/competition/{Bulletins,RoundBulletin}.tsx`, testy `shared/__tests__/roundBulletin.test.ts`.
+`shared/bulletin/elo.ts`, `web/src/pages/competition/{Bulletins,RoundBulletin}.tsx`, testy `shared/__tests__/{roundBulletin,elo}.test.ts`.
