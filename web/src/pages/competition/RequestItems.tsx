@@ -233,7 +233,7 @@ export function RequestTable({ requests, showTeam = true, showKind = true, state
             <div className="req-main">
               <div>{showKind && <span className="req-kind">{REQUEST_KIND_LABEL[r.kind]}</span>}{summary}</div>
               {r.text && r.text !== summary && (
-                <div className="req-sub">„{r.text}“{r.source === 'roster' && <span className="muted"> · ze soupisky</span>}</div>
+                <div className="req-sub">„{r.text}“{r.source === 'roster' && <span className="muted"> · ze soupisky</span>}{r.source === 'agent' && <span className="muted"> · od AI agenta</span>}</div>
               )}
               {r.decision && <div className="req-sub">Rozhodnutí: {r.decision}</div>}
             </div>

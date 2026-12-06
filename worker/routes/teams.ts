@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { authRequired } from '../middleware/auth';
 import { CONTACT_ORDER_SQL, now, ownedCompetition, ownedTeam, pick, updateStatement, type TeamRow } from '../lib/db';
 import { applyRosterImport, previewRosterImport, type ContactRole } from '../lib/rosterImport';
+import { CURRENT_VERSION_SQL, parseAccepted, runRosterCheck, saveRosterCheck } from '../lib/rosterCheck';
 import { TEAM_FIELDS, TEAM_NUMERIC } from './competitions';
 import { normalizeDraft } from '../../shared/roster/draft';
 import { bestTeamMatch, teamNameScore } from '../../shared/text';
@@ -47,7 +48,7 @@ teams.get('/teams/:teamId', async (c) => {
   const db = c.env.DB;
   const [contacts, versions] = await db.batch([
     db.prepare(`SELECT * FROM team_contacts WHERE team_id = ? ORDER BY ${CONTACT_ORDER_SQL}`).bind(team.id),
-    db.prepare('SELECT id, version, source, filename, base_count, created_at FROM roster_versions WHERE team_id = ? ORDER BY version DESC').bind(team.id),
+    db.prepare('SELECT id, version, source, filename, note, base_count, created_at FROM roster_versions WHERE team_id = ? ORDER BY version DESC').bind(team.id),
   ]);
   const version = c.req.query('version');
   const chosen = (versions.results as any[]).find((v) => String(v.version) === version) ?? versions.results[0];
@@ -110,14 +111,6 @@ teams.put('/teams/:teamId/contacts', async (c) => {
   return c.json({ ok: true });
 });
 
-/** Accepted roster check findings (issue texts) — stored as a JSON array. */
-function parseAccepted(s: unknown): string[] {
-  try {
-    const a = JSON.parse(String(s ?? '[]'));
-    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
-  } catch { return []; }
-}
-
 // Mark a player of the current roster (guest permit / struck / accepted findings) or fix his ids / name — M6 verification.
 teams.patch('/roster-players/:playerId', async (c) => {
   const row = await c.env.DB.prepare(
@@ -148,10 +141,8 @@ teams.patch('/roster-players/:playerId', async (c) => {
 });
 
 // ---- Roster check against chess.cz (M6) -----------------------------------------------------
-// The lookups run in the browser through the chess.cz proxy (progress, no Worker subrequest limits);
-// the server keeps the snapshot per player and the team's club.
-
-const CURRENT_VERSION_SQL = 'rv.version = (SELECT MAX(version) FROM roster_versions x WHERE x.team_id = rv.team_id)';
+// The web runs the lookups in the browser through the chess.cz proxy (progress); agents use the server run
+// (POST /teams/:id/roster-check/run). The server keeps the snapshot per player and the team's club.
 
 /** Current rosters of all active teams (with the stored chess.cz snapshots). */
 teams.get('/competitions/:id/roster-check', async (c) => {
@@ -199,36 +190,29 @@ teams.put('/teams/:teamId/roster-check', async (c) => {
   if (!team) return c.json({ error: 'Družstvo nenalezeno' }, 404);
   const body = await c.req.json<{ club_code?: string; club_name?: string; players?: { id: number; cz: unknown }[] }>().catch(() => null);
   if (!Array.isArray(body?.players)) return c.json({ error: 'Chybí výsledky kontroly' }, 400);
-  const { results: own } = await c.env.DB.prepare(
-    `SELECT rp.id FROM roster_players rp JOIN roster_versions rv ON rv.id = rp.roster_version_id
-     WHERE rv.team_id = ? AND ${CURRENT_VERSION_SQL}`
-  ).bind(team.id).all<{ id: number }>();
-  const ids = new Set(own.map((r) => r.id));
-  const t = now();
-  const stmts: D1PreparedStatement[] = [];
-  for (const p of body!.players) {
-    const json = JSON.stringify(p.cz ?? null);
-    if (!ids.has(p.id) || !p.cz || json.length > 16000) continue;
-    stmts.push(c.env.DB.prepare('UPDATE roster_players SET cz_json = ?, cz_checked_at = ? WHERE id = ?').bind(json, t, p.id));
-  }
-  const club = String(body!.club_code ?? '').trim();
-  if (/^[\w-]{1,10}$/.test(club) && club !== team.club_code) {
-    stmts.push(updateStatement(c.env.DB, 'teams', team.id, team.club_name || !body!.club_name
-      ? { club_code: club } : { club_code: club, club_name: String(body!.club_name).slice(0, 200) }));
-  }
-  if (stmts.length) await c.env.DB.batch(stmts);
-  return c.json({ ok: true, saved: stmts.length });
+  return c.json({ ok: true, saved: await saveRosterCheck(c.env.DB, team, { ...body!, players: body!.players }) });
+});
+
+/** Run the roster check on the server (chess.cz proxy + registries) and return the deficiencies — for agents (MCP). */
+teams.post('/teams/:teamId/roster-check/run', async (c) => {
+  const team = await ownedTeam(c, c.req.param('teamId'));
+  if (!team) return c.json({ error: 'Družstvo nenalezeno' }, 404);
+  const comp = (await ownedCompetition(c, team.competition_id))!;
+  const r = await runRosterCheck(c.env.DB, team, comp);
+  if ('error' in r) return c.json({ error: r.error }, 400);
+  return c.json(r);
 });
 
 /**
  * Roster import (xlsx parsed in the browser / by the skill, or an sscr-soupiska JSON draft).
- * Body: { draft, team_id?, filename?, source?: 'xlsx'|'json', apply?: boolean }.
+ * Body: { draft, team_id?, filename?, source?: 'xlsx'|'json'|'manual'|'agent', note?, apply?: boolean }.
+ * note = the agent's remark (what it read, what it is unsure about), shown with the roster version.
  * Without team_id the team is matched by the draft's team name. apply=false (default) → preview only.
  */
 teams.post('/competitions/:id/rosters/import', async (c) => {
   const comp = await ownedCompetition(c, c.req.param('id'));
   if (!comp) return c.json({ error: 'Soutěž nenalezena' }, 404);
-  const body = await c.req.json<{ draft?: unknown; team_id?: string; filename?: string; source?: string; apply?: boolean }>().catch(() => null);
+  const body = await c.req.json<{ draft?: unknown; team_id?: string; filename?: string; source?: string; note?: string; apply?: boolean }>().catch(() => null);
   let draft;
   try {
     draft = normalizeDraft(body?.draft);
@@ -249,9 +233,10 @@ teams.post('/competitions/:id/rosters/import', async (c) => {
 
   const preview = await previewRosterImport(c.env.DB, team, draft);
   if (!body?.apply) return c.json({ preview, candidates, draft });
-  const source = body.source === 'json' || body.source === 'manual' ? body.source : 'xlsx';
+  const source = body.source === 'json' || body.source === 'manual' || body.source === 'agent' ? body.source : 'xlsx';
   const { version, unchanged } = await applyRosterImport(c.env.DB, team, draft, preview, {
-    source, filename: (body.filename ?? '').slice(0, 200), userId: c.get('user').id, competitionId: comp.id,
+    source, filename: (body.filename ?? '').slice(0, 200), note: String(body.note ?? '').trim().slice(0, 2000),
+    userId: c.get('user').id, competitionId: comp.id,
   });
   return c.json({ ok: true, team_id: team.id, version, unchanged });
 });
@@ -316,7 +301,7 @@ teams.post('/competitions/:id/requests', async (c) => {
   ).bind(
     comp.id, body!.team_id ?? null, body!.kind, text, (draw.round as number | undefined) ?? null, time, side, skip,
     draw.draw_kind ?? null, draw.value ?? null, draw.other_team_id ?? null, draw.ext_name ?? '', draw.ext_no ?? null, draw.ext_teams ?? null,
-    'manual', now(),
+    body!.source === 'agent' ? 'agent' : 'manual', now(),
   ).run();
   return c.json({ ok: true }, 201);
 });

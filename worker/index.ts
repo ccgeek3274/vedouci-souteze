@@ -12,6 +12,7 @@ import { bulletins } from './routes/bulletins';
 import { referees } from './routes/referees';
 import { exportsApi } from './routes/exports';
 import { publicApi } from './routes/public';
+import { mcpRoutes } from './routes/mcp';
 import type { AppEnv } from './types';
 
 // Only /api/* reaches the Worker (assets.run_worker_first); everything else is the SPA.
@@ -25,6 +26,8 @@ app.route('/competitions', competitions);
 app.route('/import', imports);
 app.route('/tokens', tokens);
 app.route('/registry', registry);
+// MCP for general AI agents (doc/feat-agent-api.md); tools re-enter `app` as the calling user.
+app.route('/mcp', mcpRoutes(() => app));
 // Before the '/' routes: their authRequired middleware ('*') would also match /public/*.
 app.route('/public', publicApi);
 app.route('/', teams);

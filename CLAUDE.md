@@ -38,6 +38,8 @@ Zadání: `doc/vedouci_podklady.md`, produktová specifikace: `doc/PRD.md`.
 - Název družstva v UI soutěže vždy přes `web/src/components/TeamName.tsx` (ikona → soupiska družstva, absolutní cesta);
   odkazem je jen ikona, nikdy název. Výjimka: rozpisy zápasů (dvě družstva vedle sebe — Losování, Nominace rozhodčích)
   jen názvy bez ikony.
+- MCP (`/api/v1/mcp`, `worker/routes/mcp*.ts`): nástroje volají REST znovu přes `app.request` jako uživatel —
+  logiku přidávej do REST, ne do MCP. Žádné mazací nástroje, zápisy výchozí náhled (`apply: false`), jen Bearer.
 - Párování názvů družstev: `teamNameScore` (`shared/text.ts`) — různá písmena družstev (D/E) se nikdy nespárují.
 
 ## chess.cz API

@@ -81,7 +81,7 @@ export async function applyRosterImport(
   team: TeamRow & { boards: number },
   draft: RosterDraft,
   preview: RosterImportPreview,
-  meta: { source: 'xlsx' | 'json' | 'manual'; filename: string; userId: string; competitionId: string }
+  meta: { source: 'xlsx' | 'json' | 'manual' | 'agent'; filename: string; note?: string; userId: string; competitionId: string }
 ): Promise<{ version: number; unchanged: boolean }> {
   if (rosterImportIsNoop(preview)) return { version: preview.previousVersion!, unchanged: true };
   const version = (preview.previousVersion ?? 0) + 1;
@@ -97,9 +97,9 @@ export async function applyRosterImport(
   const carried = new Map(prev.map((r) => [carryKey(r.lok, r.name), r]));
   const stmts: D1PreparedStatement[] = [
     db.prepare(
-      `INSERT INTO roster_versions (id, team_id, version, source, filename, base_count, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(versionId, team.id, version, meta.source, meta.filename, draft.zakladCount, meta.userId, t),
+      `INSERT INTO roster_versions (id, team_id, version, source, filename, note, base_count, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(versionId, team.id, version, meta.source, meta.filename, meta.note ?? '', draft.zakladCount, meta.userId, t),
     ...draft.players.map((p, i) => {
       const o = carried.get(carryKey(p.lok, p.jmeno));
       return db.prepare(

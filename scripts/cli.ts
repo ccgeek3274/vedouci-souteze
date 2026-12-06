@@ -3,7 +3,9 @@
 //   npm run cli -- competitions
 //   npm run cli -- import-competitions <file.json> [--only RPB,KSA] [--apply]
 //   npm run cli -- parse-soupiska <file.xlsx|json>...            (offline: prints draft JSON + warnings)
-//   npm run cli -- import-soupisky <SHORT|id> <file>... [--apply]
+//   npm run cli -- import-soupisky <SHORT|id> <file>... [--team <team_id>] [--note "…"] [--apply]
+//        --note = the draft was transcribed by an agent from another format (source "agent" + note for the vedoucí)
+//   npm run cli -- verify-soupiska <team_id>                      (chess.cz check on the server, prints deficiencies)
 //
 // Server: $VS_URL (default https://vedouci.sachytynec.cz). Token: $VS_TOKEN or ~/.config/vedouci-souteze/token
 // (create one on the "API tokeny" page).
@@ -56,7 +58,8 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const flags = new Set(rest.filter((a) => a.startsWith('--')));
   const opt = (name: string) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
-  const args = rest.filter((a, i) => !a.startsWith('--') && rest[i - 1] !== '--only');
+  const VALUE_OPTS = ['--only', '--note', '--team'];
+  const args = rest.filter((a, i) => !a.startsWith('--') && !VALUE_OPTS.includes(rest[i - 1]));
 
   switch (cmd) {
     case 'competitions': {
@@ -93,13 +96,17 @@ async function main() {
     }
     case 'import-soupisky': {
       const [ref, ...files] = args;
-      if (!ref || !files.length) throw new Error('Použití: import-soupisky <SHORT|id> <soubor>... [--apply]');
+      if (!ref || !files.length) throw new Error('Použití: import-soupisky <SHORT|id> <soubor>... [--team <team_id>] [--note "…"] [--apply]');
       const comp = await competitionId(ref);
+      const note = opt('--note');
+      const teamId = opt('--team');
       for (const file of files) {
         const name = basename(file);
         try {
-          const { draft, warnings, source } = await readRoster(file);
-          const r = await call<any>('POST', `/competitions/${comp.id}/rosters/import`, { draft });
+          const read = await readRoster(file);
+          const { draft, warnings } = read;
+          const source = note !== undefined ? 'agent' : read.source;
+          const r = await call<any>('POST', `/competitions/${comp.id}/rosters/import`, { draft, team_id: teamId });
           if (r.needsTeam) {
             console.log(`✗ ${name}: družstvo „${draft.header.druzstvo}“ nepřiřazeno — kandidáti: ${r.candidates.slice(0, 3).map((c: any) => `${c.name} (${c.score})`).join(', ')}`);
             continue;
@@ -108,10 +115,10 @@ async function main() {
           const all = [...warnings, ...p.warnings];
           const summary = p.previousVersion ? `+${p.diff.added.length} −${p.diff.removed.length} ~${p.diff.changed.length}` : `${draft.players.length} hráčů (první verze)`;
           if (flags.has('--apply')) {
-            const a = await call<any>('POST', `/competitions/${comp.id}/rosters/import`, { draft, team_id: p.team.id, filename: name, source, apply: true });
-            console.log(a.unchanged ? `= ${name} → ${p.team.name}: beze změn (verze ${a.version})` : `✓ ${name} → ${p.team.name}: uloženo jako verze ${a.version} (${summary})`);
+            const a = await call<any>('POST', `/competitions/${comp.id}/rosters/import`, { draft, team_id: p.team.id, filename: name, source, note, apply: true });
+            console.log(a.unchanged ? `= ${name} → ${p.team.name}: beze změn (verze ${a.version})` : `✓ ${name} → ${p.team.name}: uloženo jako verze ${a.version} (${summary}), team_id ${p.team.id}`);
           } else {
-            console.log(`• ${name} → ${p.team.name}: ${summary}`);
+            console.log(`• ${name} → ${p.team.name} [${p.team.id}]: ${summary}`);
           }
           for (const w of all) console.log(`    ! ${w}`);
         } catch (e) {
@@ -119,6 +126,19 @@ async function main() {
         }
       }
       if (!flags.has('--apply')) console.log('\n(náhled — uložte s --apply; soupisky lze ověřit i v aplikaci na záložce Import soupisek)');
+      break;
+    }
+    case 'verify-soupiska': {
+      if (!args[0]) throw new Error('Použití: verify-soupiska <team_id>');
+      const r = await call<any>('POST', `/teams/${args[0]}/roster-check/run`);
+      console.log(`${r.team.name}: ${r.summary.players} hráčů, s nedostatky ${r.summary.withIssues}, bez LOK ${r.summary.noLok}`);
+      for (const w of r.warnings) console.log(`  ! ${w}`);
+      for (const p of r.players) {
+        if (!p.issues.length) continue;
+        console.log(`  ${p.position}. ${p.name}${p.lok ? ` (LOK ${p.lok})` : ''}`);
+        for (const i of p.issues) console.log(`      ${i.level === 'bad' ? '✗' : '!'} ${i.text}`);
+        for (const c of p.candidates ?? []) console.log(`      ? ${c.name}, ${c.birthYear ?? '—'}, LOK ${c.lok ?? '—'}, ${c.club}`);
+      }
       break;
     }
     default:

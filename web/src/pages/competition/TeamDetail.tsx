@@ -26,6 +26,7 @@ type TeamResponse = {
 /** Shoes are stored as free text from rosters ("NE", "ano") — normalized to ano / ne / '' (not given). */
 const shoesValue = (v: string) => (/^\s*a/i.test(v) ? 'ano' : /^\s*n/i.test(v) ? 'ne' : '');
 const ROLES: Contact['role'][] = ['kapitan', 'zastupce', 'komunikace', 'rozhodci'];
+const ROSTER_SOURCE: Record<string, string> = { xlsx: 'e-soupiska', json: 'JSON', manual: 'ruční úprava', agent: 'AI agent' };
 
 /** Players that need a document: H (guest) → hosting permit, C (foreigner) → foreigner document. */
 function needsDocument(flags: string): string {
@@ -89,7 +90,7 @@ export function TeamDetail() {
           {data.versions.length > 0 && !editing && (
             <select className="input input-sm" value={data.roster?.version ?? ''} onChange={(e) => setVersion(Number(e.target.value))}>
               {data.versions.map((v) => (
-                <option key={v.id} value={v.version}>verze {v.version} · {czDateTime(v.created_at)} · {v.source}</option>
+                <option key={v.id} value={v.version}>verze {v.version} · {czDateTime(v.created_at)} · {ROSTER_SOURCE[v.source] ?? v.source}</option>
               ))}
             </select>
           )}
@@ -104,6 +105,11 @@ export function TeamDetail() {
             <>
               {checkError && <div className="alert">{checkError}</div>}
               {data.roster.filename && <p className="helper-text" style={{ marginTop: 0 }}>Zdroj: {data.roster.filename}</p>}
+              {data.roster.source === 'agent' && (
+                <div className="note" style={{ marginTop: 0 }}>
+                  Soupisku přepsal AI agent — zkontrolujte ji proti podkladu.{data.roster.note && <> Poznámka agenta: <em style={{ whiteSpace: 'pre-wrap' }}>{data.roster.note}</em></>}
+                </div>
+              )}
               <table className="table">
                 <thead><tr><th>#</th><th>Příjmení jméno</th><th className="num">Rok</th><th className="num">LOK</th><th className="num">FIDE</th><th className="flag">Z</th><th colSpan={2}>Označení</th><th title="Ruční potvrzení dokladu (např. papírové povolení předložené na losovací schůzi). Potvrzená hostování a registrace cizinců z registrů ŠSČR se kontrolují automaticky.">Doloženo ručně</th>{issues && <><th>Kontrola chess.cz</th><th /></>}</tr></thead>
                 <tbody>

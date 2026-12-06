@@ -47,4 +47,4 @@ export type RosterPlayer = {
 export type RosterCheckData = {
   teams: { id: string; name: string; club_name: string; club_code: string | null; players: RosterPlayer[] | null }[];
 };
-export type RosterVersion = { id: string; version: number; source: string; filename: string; base_count: number; created_at: number };
+export type RosterVersion = { id: string; version: number; source: string; filename: string; note?: string; base_count: number; created_at: number };
