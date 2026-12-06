@@ -25,12 +25,24 @@ Záložka **Zpravodaje** má v hlavičce přepínač *Úvodní · 1. kolo · 2. 
   - Obnovení: koncept dostane konfiguraci bez snapshotu, stránka ze snapshotu nastaví rozhodčí a zmrazí pořadí
     („Pořadí ze save pointu …“, tlačítko *Použít aktuální z chess.cz*). Výsledky se vždy načtou aktuální.
     Automatický save point „před obnovením“ dostane snapshot toho, co stránka ukazovala.
-  - Úpravy rozhodčích žijí jen ve stránce: po přepnutí kola / znovunačtení se vrátí nominace. Dokud nejsou v save
-    pointu, ukazuje Zdroj dat „změny nejsou v žádném save pointu“ a prohlížeč varuje při zavření okna.
+  - Úpravy rozhodčích drží do save pointu **prohlížeč** (localStorage `vs_round_refs`, klíč `compId/kolo` →
+    `{ refs, at }`): vyplňování trvá celé odpoledne a znovunačtení / zavření okna je nesmí ztratit, save point přitom
+    vytvářet nechceme. Po otevření kola se uložené úpravy nastaví a Zdroj dat ukáže „Obnoveno z prohlížeče (změny z …)“
+    s tlačítkem *Zahodit* (vrátí nominace). Uložení save pointu (i automatického při stažení) a obnovení save pointu
+    úpravy z prohlížeče smaže — dál je drží save point. Vrácení všech úprav (↺) záznam smaže také. Záznamy starší
+    60 dní se při zápisu prořežou. Dva taby se stejným kolem: vyhraje poslední zápis. Jiný prohlížeč úpravy nevidí.
+  - Dokud úpravy nejsou v save pointu, ukazuje Zdroj dat „změny nejsou v žádném save pointu (drží je tento prohlížeč)“.
+    Varování při zavření okna už jen kvůli aktualizovaným elům (ta se do prohlížeče neukládají).
   - **První stažení DOCX/PDF kola** bez save pointu vytvoří save point „automaticky při stažení DOCX/PDF“ — co bylo
     rozesláno, jde vždy obnovit.
   - Společný hook `web/src/bulletin/draft.tsx` (úvodní zpravodaj snapshot neposílá, jeho save pointy jsou jen konfigurace;
     rozhodčí má verzované na kartě Nominace rozhodčích).
+- **Rozeslání e-mailem** (karta pod náhledem): příjemci = e-maily všech kontaktů aktivních družstev (`teamEmails`,
+  bez duplicit, oddělené čárkou), předmět `SSS RPB - 3. kolo - 18. 10. 2026` (`roundMailSubject`: zkratka kraje
+  ze závorky v `region`, jinak iniciály, bez diakritiky; datum kola z rozpisu aplikace, jinak z chess.cz) a text
+  (`roundMailBody`, podpis `signatureName(manager_name)`). Předmět i text jdou upravit (jen stav stránky, *Výchozí*
+  vrátí vygenerovaný), každé pole má *Kopírovat*; *Otevřít v poště* = `mailto:` se vším (přílohu neumí).
+  Výběr jen některých družstev / rolí je na kartě Kontakty (`doc/feat-kontakty.md`).
 - Vedoucí z údajů soutěže v aplikaci (`signatureName`), záložně `compManagerName` z chess.cz.
 - Název souboru `{zkratka}_{rr}_{rr}_{kk}` (např. `rpb_26_27_01`), bez šablony ze sscr-zpravodaj.
 

@@ -10,6 +10,7 @@ import { Tokens } from './pages/Tokens';
 import { CompetitionLayout } from './pages/competition/CompetitionLayout';
 import { Overview } from './pages/competition/Overview';
 import { Teams } from './pages/competition/Teams';
+import { Contacts } from './pages/competition/Contacts';
 import { RosterImport } from './pages/competition/RosterImport';
 import { Requests } from './pages/competition/Requests';
 import { TeamDetail } from './pages/competition/TeamDetail';
@@ -38,6 +39,7 @@ export function App() {
             <Route path="pozadavky" element={<Requests />} />
             <Route path="losovani" element={<Draw />} />
             <Route path="rozhodci" element={<Referees />} />
+            <Route path="kontakty" element={<Contacts />} />
             <Route path="zpravodaj/:key?" element={<Bulletins />} />
             <Route path="swiss-manager" element={<SwissManager />} />
             <Route path="t/:teamId" element={<TeamDetail />} />

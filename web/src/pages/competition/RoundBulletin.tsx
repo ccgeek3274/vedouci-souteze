@@ -2,7 +2,10 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type C
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, apiErrorText } from '../../lib/api';
-import { czDateTime } from '../../lib/format';
+import { czDate, czDateTime } from '../../lib/format';
+import { CopyField } from '../../components/CopyField';
+import { mailtoHref, roundMailBody, roundMailSubject, teamEmails } from '../../../../shared/mail';
+import { signatureName } from '../../../../shared/bulletin/initial';
 import { useCompetition } from './CompetitionLayout';
 import { RichEditor } from '../../components/RichEditor';
 import { RefPicker, refOptions } from '../../components/RefPicker';
@@ -17,7 +20,7 @@ import {
   type EloMap, type EloMode, type EloSource,
 } from '../../../../shared/bulletin/elo';
 import {
-  buildRoundModel, FONT_PTS, normalizeRoundConfig, parseRoundSnapshot, PROFILE_KEYS, PROFILES, REF_LABEL, STAND_HDRS,
+  buildRoundModel, FONT_PTS, normalizeRoundConfig, parseRoundSnapshot, PROFILE_KEYS, PROFILES, REF_LABEL, scheduleRound, STAND_HDRS,
   type RoundConfig, type RoundSnapshot,
 } from '../../../../shared/bulletin/round';
 import { asArray } from '../../../../shared/roster/verify';
@@ -32,6 +35,29 @@ const readPrefs = (): Partial<RoundConfig> => {
 };
 const writePrefs = (c: RoundConfig) => {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify({ profile: c.profile, fontPt: c.fontPt, withRef: c.withRef })); } catch { /* private mode */ }
+};
+
+// Referees edited in the preview but not yet in a save point, per browser: { "compId/nr": { refs, at } }. Filling
+// them in takes an afternoon — a reload or a closed tab must not lose them. A save point (or a restore) clears them.
+const REFS_KEY = 'vs_round_refs';
+type RefStash = { refs: Record<string, string>; at: number };
+const STASH_DAYS = 60; // older entries are pruned on write
+const readStashes = (): Record<string, RefStash> => {
+  try { return JSON.parse(localStorage.getItem(REFS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+};
+const readStash = (compId: string, nr: number): RefStash | null => {
+  const s = readStashes()[`${compId}/${nr}`];
+  return s && typeof s.at === 'number' && s.refs && typeof s.refs === 'object' && Object.keys(s.refs).length ? s : null;
+};
+const writeStash = (compId: string, nr: number, refs: Record<string, string> | null) => {
+  try {
+    const all = readStashes();
+    const min = Date.now() - STASH_DAYS * 86_400_000;
+    for (const k of Object.keys(all)) if (!(all[k]?.at > min)) delete all[k];
+    if (refs && Object.keys(refs).length) all[`${compId}/${nr}`] = { refs, at: Date.now() };
+    else delete all[`${compId}/${nr}`];
+    localStorage.setItem(REFS_KEY, JSON.stringify(all));
+  } catch { /* private mode */ }
 };
 
 // Type of rating chosen by hand, per competition and browser (as sscr-zpravodaj): { competition id: 'fc' | 'f' | 'c' }.
@@ -94,9 +120,13 @@ export function RoundBulletin({ nr }: { nr: number }) {
   const [resetN, setResetN] = useState(0);
   const fontReady = useDocFont();
 
-  // Referees edited in the preview (home team key → name) and standings of a restored save point: page state only.
-  const [refEdits, setRefEdits] = useState<Record<string, string>>({});
-  const [refsDirty, setRefsDirty] = useState(false); // edits not in any save point yet
+  // Referees edited in the preview (home team key → name): page state, mirrored to localStorage until a save point.
+  const [stash0] = useState(() => readStash(c.id, nr));
+  const [refEdits, setRefEdits] = useState<Record<string, string>>(() => stash0?.refs ?? {});
+  const [refsDirty, setRefsDirty] = useState(!!stash0); // edits not in any save point yet
+  const [stashedAt, setStashedAt] = useState<number | null>(stash0?.at ?? null); // edits restored from the browser
+  useEffect(() => { writeStash(c.id, nr, refsDirty ? refEdits : null); }, [c.id, nr, refEdits, refsDirty]);
+  // Standings of a restored save point: page state only.
   const [frozen, setFrozen] = useState<{ standings: unknown[]; label: string; at: number } | null>(null);
   // Replaced ratings: page state too, frozen only in save points.
   const [elo, setElo] = useState<EloState>(ELO_NONE);
@@ -105,11 +135,11 @@ export function RoundBulletin({ nr }: { nr: number }) {
   const [eloBusy, setEloBusy] = useState('');
   const xmlInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!refsDirty && !eloDirty) return;
+    if (!eloDirty) return; // edited referees survive in localStorage, ratings would be lost
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [refsDirty, eloDirty]);
+  }, [eloDirty]);
   const eloNow = elo.sel === 'cz' ? elo.cz : elo.sel === 'xml' ? elo.xml : null;
 
   const draft = useBulletinDraft(c.id, `round-${nr}`, (raw) => normalizeRoundConfig(raw, readPrefs()), {
@@ -120,12 +150,13 @@ export function RoundBulletin({ nr }: { nr: number }) {
           ? { elo: { src: elo.sel, label: eloNow.label, mode: elo.mode, now: roundElo(cz.data.results, eloNow.now) } } : {}),
       }
       : null),
-    onSavepoint: () => { setRefsDirty(false); setEloDirty(false); },
+    onSavepoint: () => { setRefsDirty(false); setStashedAt(null); setEloDirty(false); },
     onRestore: (raw, sp) => {
       const snap = parseRoundSnapshot(raw);
       setRefEdits(snap?.refs ?? {});
       setFrozen(snap ? { standings: snap.standings, label: sp.label, at: sp.created_at } : null);
       setRefsDirty(false);
+      setStashedAt(null);
       const e = snap?.elo;
       setElo((x) => (e
         ? { ...x, sel: e.src, [e.src]: { now: e.now, label: e.label }, mode: e.mode, info: `ze save pointu „${sp.label || 'bez názvu'}“` }
@@ -263,6 +294,8 @@ export function RoundBulletin({ nr }: { nr: number }) {
   };
   const eloLoaded = !!(elo.cz || elo.xml);
 
+  const roundDate = detail.rounds.find((r) => r.round === nr)?.date || (cz.data ? scheduleRound(cz.data.schedule, nr)?.date : '') || '';
+
   const entered = model ? model.matches.filter((m) => m.score).length : 0;
   const isEdited = (m: { key: string; ref: string; assigned: string }) => refEdits[m.key] !== undefined && m.ref.trim() !== m.assigned;
   const overridden = model ? model.matches.filter(isEdited).length : 0;
@@ -321,7 +354,16 @@ export function RoundBulletin({ nr }: { nr: number }) {
                 <li><span className={`tag ${entered === model.matches.length && entered ? 'ok' : entered ? 'warn' : 'bad'}`}>{entered}/{model.matches.length}</span> Zápasy s výsledkem</li>
                 <li><span className={`tag ${model.standings.length ? 'ok' : 'bad'}`}>{!model.standings.length ? 'chybí' : frozen ? 'save point' : 'chess.cz'}</span> Pořadí družstev</li>
                 <li><span className={`tag${refsDirty ? ' warn' : ''}`}>{overridden ? `${overridden} přepsáno` : 'nominace'}</span> Rozhodčí
-                  {refsDirty && <span className="muted"> — změny nejsou v žádném save pointu</span>}</li>
+                  {refsDirty && <span className="muted"> — změny nejsou v žádném save pointu (drží je tento prohlížeč)</span>}
+                  {refsDirty && stashedAt && (
+                    <div className="muted">
+                      Obnoveno z prohlížeče (změny z {czDateTime(Math.floor(stashedAt / 1000))}).{' '}
+                      <button className="btn btn-small" onClick={() => {
+                        if (!window.confirm('Zahodit přepsané rozhodčí a vrátit nominace?')) return;
+                        setRefEdits({}); setRefsDirty(false); setStashedAt(null);
+                      }}>Zahodit</button>
+                    </div>
+                  )}</li>
                 <li><span className={`tag${eloDirty ? ' warn' : ''}`}>{elo.sel === 'kolo' ? 'z kola' : elo.mode ? ELO_MODES[elo.mode] : 'vyberte typ'}</span> Ela hráčů
                   <div className="muted">
                     {elo.sel === 'kolo' ? 'z výsledků kola (k datu partie)' : `${eloNow?.label ?? ''}${elo.info ? ` — ${elo.info}` : ''}`}
@@ -378,7 +420,7 @@ export function RoundBulletin({ nr }: { nr: number }) {
             )}
           </div>
         </div>
-        <SavepointsCard draft={draft} hint="Koncept (ukládá se průběžně): datum, vzhled, písmo a text Různé. Save point navíc zmrazí pořadí družstev (celé řádky z chess.cz), všechny rozhodčí kola a aktualizovaná ela; obnovení je vrátí. Výsledky se načtou vždy aktuální." />
+        <SavepointsCard draft={draft} hint="Koncept (ukládá se průběžně): datum, vzhled, písmo a text Různé. Přepsané rozhodčí drží do save pointu tento prohlížeč. Save point navíc zmrazí pořadí družstev (celé řádky z chess.cz), všechny rozhodčí kola a aktualizovaná ela; obnovení je vrátí. Výsledky se načtou vždy aktuální." />
       </div>
 
       {!model || !lay || !sl ? (
@@ -449,6 +491,37 @@ export function RoundBulletin({ nr }: { nr: number }) {
           </div>
         </div>
       )}
+
+      <RoundMail key={nr} nr={nr} date={roundDate} />
     </>
+  );
+}
+
+// Sending the bulletin: recipients (all contacts of the active teams), subject and text to copy into a mail.
+function RoundMail({ nr, date }: { nr: number; date: string }) {
+  const { data: detail } = useCompetition();
+  const c = detail.competition;
+  const emails = teamEmails(detail.teams.filter((t) => t.status === 'active'));
+  const autoSubject = roundMailSubject(c.region, c.short, nr, czDate(date));
+  const autoBody = roundMailBody(nr, signatureName(c.manager_name));
+  const [subject, setSubject] = useState<string | null>(null); // null = generated
+  const [body, setBody] = useState<string | null>(null);
+  const subj = subject ?? autoSubject;
+  const text = body ?? autoBody;
+  return (
+    <div className="card no-print">
+      <div className="card-strip"><h2>Rozeslání e-mailem</h2>
+        {emails.length > 0 && <a className="btn btn-small" href={mailtoHref(emails, subj, text)}>Otevřít v poště</a>}
+      </div>
+      <div className="card-body">
+        <CopyField label={`Příjemci (${emails.length})`} value={emails.join(', ')} rows={2} placeholder="Družstva nemají v kontaktech e-maily"
+          extra={<Link className="btn btn-small" to="../kontakty">Výběr podle družstev…</Link>} />
+        <CopyField label="Předmět" value={subj} onChange={setSubject}
+          extra={subject !== null && <button className="btn btn-small" onClick={() => setSubject(null)}>Výchozí</button>} />
+        <CopyField label="Text" value={text} rows={6} onChange={setBody}
+          extra={body !== null && <button className="btn btn-small" onClick={() => setBody(null)}>Výchozí</button>} />
+        <p className="helper-text" style={{ marginTop: 8 }}>Zpravodaj (DOCX/PDF) přiložte ke zprávě ručně — odkaz „Otevřít v poště“ přílohu přidat neumí.</p>
+      </div>
+    </div>
   );
 }

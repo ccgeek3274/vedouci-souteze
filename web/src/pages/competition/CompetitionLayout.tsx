@@ -38,6 +38,7 @@ export function CompetitionLayout() {
       <nav className="tabs no-print">
         <NavLink to="" end>Přehled</NavLink>
         <NavLink to="druzstva">Družstva</NavLink>
+        <NavLink to="kontakty">Kontakty</NavLink>
         <NavLink to="soupisky">Import soupisek</NavLink>
         <NavLink to="kontrola">Kontrola soupisek</NavLink>
         <NavLink to="pozadavky">Požadavky{newRequests ? ` (${newRequests})` : ''}</NavLink>

@@ -460,3 +460,14 @@ table.pub-current { outline: 2px solid var(--danger); outline-offset: -1px; }
 .segmented button:disabled { cursor: default; opacity: .6; }
 .elo-msg { font-size: 12.5px; color: var(--muted); }
 .elo-msg.warn { color: oklch(0.45 0.11 60); }
+
+/* Copyable fields (Kontakty, e-mail of the round bulletin) */
+.copy-field { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.copy-field:first-child { margin-top: 0; }
+.copy-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.copy-head .spacer { flex: 1; }
+textarea.input.copy-input { height: auto; padding: 8px 12px; line-height: 1.45; resize: vertical; width: 100%; }
+input.input.copy-input { width: 100%; }
+.contact-filter { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 14px; }
+.contacts-table td { vertical-align: top; }
+.contacts-table .contact-line { white-space: nowrap; }
