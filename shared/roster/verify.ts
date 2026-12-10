@@ -452,3 +452,13 @@ export function deficiencyReport(teams: { name: string; players: { name: string;
     .filter(Boolean)
     .join('\n\n');
 }
+
+/**
+ * Birth year / FIDE id the roster lacks but chess.cz knows: only for a player found by his LOK / FIDE id whose name
+ * matches the record (a mismatch usually means a typo in the id — never copy another player's data).
+ */
+export function idsFromCheck(p: Pick<CheckPlayer, 'name'>, cz: CzCheck | null | undefined): { birth_year: number | null; fide: number | null } {
+  const m = cz?.status === 'found' ? cz.member : undefined;
+  if (!m?.fullName || !sameName(noSuffix(p.name), oneSpace(m.fullName))) return { birth_year: null, fide: null };
+  return { birth_year: m.birthYear, fide: m.fideId };
+}

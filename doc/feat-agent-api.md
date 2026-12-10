@@ -106,6 +106,14 @@ tuto soutěž“ (`/tokeny?soutez=<id>`) a token dá agentovi. Agent tak nevidí
   se zúžilo — jediný kandidát s `matchedBy` je silná shoda (web nabídne „Doplnit LOK“). LOK se sám **nezapisuje**,
   potvrzuje uživatel. Rating ze zdroje není součástí verze soupisky (diff ho ignoruje); re-import téže soupisky jen
   s ratingem verzi nevytvoří, ale rating k hráčům uloží.
+- Kontrola (server i web, společné `saveRosterCheck`) doplní hráčům nalezeným podle LOK / FIDE ID **prázdný** rok
+  narození a FIDE ID z chess.cz (`idsFromCheck`) — jen když jméno sedí (jinak jde o překlep v ID a data by byla
+  cizího hráče). Existující hodnoty nepřepisuje (rozdíl je nedostatek). Úvodní zpravodaj bere rok jen ze soupisky.
+- Import soupisky převezme z předchozí verze LOK / rok / FIDE ID, které nový draft nemá (`inheritIds`,
+  `shared/roster/diff.ts`; podle LOK, jinak podle jména jedinečného v obou verzích) — re-import téhož zdroje
+  doplněné údaje nesmaže a novou verzi nevytvoří.
+- Import rozpisu do existující soutěže nedoplňuje výchozí počet šachovnic / začátek (jen při zakládání) — jinak by
+  přepsal hodnoty, které vedoucí zadal u prázdné soutěže.
 
 ### Kontrola soupisky na serveru
 `worker/lib/rosterCheck.ts`: `runRosterCheck` = `lookupRoster` (`shared/roster/verify.ts`) nad `chessczGet`

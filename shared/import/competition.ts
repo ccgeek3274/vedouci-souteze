@@ -108,14 +108,15 @@ export type CompetitionPlan = {
   teams: TeamAction[] | null;   // null = the document has no team list for this competition
 };
 
-function importFields(c: ImportCompetition, region: string): Partial<Record<CompetitionField, string | number>> {
+/** Defaults (boards, start time by level) only when creating — an update must not overwrite the user's values. */
+function importFields(c: ImportCompetition, region: string, create: boolean): Partial<Record<CompetitionField, string | number>> {
   const out: Partial<Record<CompetitionField, string | number>> = {
     name: c.name.trim(),
     level: c.level,
     group_code: (c.group ?? '').trim(),
     region,
-    boards: c.boards ?? (c.level === 'RS' ? 5 : 8),
-    default_start: c.default_start ?? (c.level === 'KP' || c.level === 'KS' ? '10:00' : '09:00'),
+    boards: c.boards ?? (create ? (c.level === 'RS' ? 5 : 8) : undefined),
+    default_start: c.default_start ?? (create ? (c.level === 'KP' || c.level === 'KS' ? '10:00' : '09:00') : undefined),
     time_control: c.time_control?.trim() ?? '',
     manager_name: c.manager?.name?.trim() ?? '',
     manager_email: c.manager?.email?.trim() ?? '',
@@ -139,7 +140,7 @@ export function planCompetitionImport(doc: CompetitionImport, existing: Existing
     .map((c) => {
       const short = c.short.trim().toUpperCase();
       const ex = existing.find((e) => e.season === doc.season && e.short.toUpperCase() === short) ?? null;
-      const imported = importFields(c, region);
+      const imported = importFields(c, region, !ex);
       const fieldChanges: FieldChange[] = [];
       if (ex) {
         for (const f of COMPETITION_FIELDS) {

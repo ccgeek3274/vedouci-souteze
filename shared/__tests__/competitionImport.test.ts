@@ -69,3 +69,21 @@ describe('competition import', () => {
     expect(planCompetitionImport(rozdeleni, after, ['KSA', 'RPB']).every(planIsNoop)).toBe(true);
   });
 });
+
+describe('update of an existing competition', () => {
+  it('does not overwrite boards / start time with defaults the document does not state', () => {
+    // An empty competition created by hand (token for an AI agent), then a document without boards / start time.
+    const existing: ExistingCompetition[] = [{
+      id: 'x', season: '2026/2027', short: 'ZTA', rounds: [], teams: [],
+      fields: { name: 'Test', level: 'KP', boards: 4, default_start: '13:00' } as ExistingCompetition['fields'],
+    }];
+    const doc = validateCompetitionImport({ format: 'vedouci-souteze/competitions', version: 1, season: '2026/2027',
+      competitions: [{ short: 'ZTA', name: 'Test', level: 'KP' }] });
+    const [plan] = planCompetitionImport(doc, existing);
+    expect(plan.fieldChanges.map((f) => f.field)).not.toContain('boards');
+    expect(plan.fieldChanges.map((f) => f.field)).not.toContain('default_start');
+    // …but stated values still update
+    const doc2 = validateCompetitionImport({ ...doc, competitions: [{ short: 'ZTA', name: 'Test', level: 'KP', boards: 6 }] });
+    expect(planCompetitionImport(doc2, existing)[0].fieldChanges).toContainEqual({ field: 'boards', from: 4, to: 6 });
+  });
+});

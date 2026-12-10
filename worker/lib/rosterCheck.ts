@@ -2,7 +2,7 @@
 // run (web/src/lib/rosterCheck.ts): shared/roster/verify.ts over the chess.cz proxy core (cache + rate gate)
 // and the cached registries; the result is stored exactly like PUT /teams/:id/roster-check.
 import {
-  describeMember, expectedBase, lookupRoster, openIssues, playerIssues, registryRows, withAccepted,
+  describeMember, expectedBase, idsFromCheck, lookupRoster, openIssues, playerIssues, registryRows, withAccepted,
   type CzCheck, type Issue, type Registry, type VCheck,
 } from '../../shared/roster/verify';
 import type { ForeignerRow, HostingRow } from '../../shared/registry';
@@ -39,13 +39,18 @@ export async function saveRosterCheck(
   db: D1Database, team: TeamRow,
   body: { club_code?: string; club_name?: string; players: { id: number; cz: unknown }[] },
 ): Promise<number> {
-  const ids = new Set((await currentRosterPlayers(db, team.id)).map((p) => p.id));
+  const current = new Map((await currentRosterPlayers(db, team.id)).map((p) => [p.id, p]));
   const t = now();
   const stmts: D1PreparedStatement[] = [];
   for (const p of body.players) {
     const json = JSON.stringify(p.cz ?? null);
-    if (!ids.has(p.id) || !p.cz || json.length > 16000) continue;
-    stmts.push(db.prepare('UPDATE roster_players SET cz_json = ?, cz_checked_at = ? WHERE id = ?').bind(json, t, p.id));
+    const stored = current.get(p.id);
+    if (!stored || !p.cz || json.length > 16000) continue;
+    // Empty birth year / FIDE id are filled from chess.cz (found by id, same name); existing values are kept
+    // (a difference is reported as a finding instead).
+    const ids = idsFromCheck(stored, p.cz as CzCheck);
+    stmts.push(db.prepare('UPDATE roster_players SET cz_json = ?, cz_checked_at = ?, birth_year = COALESCE(birth_year, ?), fide = COALESCE(fide, ?) WHERE id = ?')
+      .bind(json, t, ids.birth_year, ids.fide, p.id));
   }
   const club = String(body.club_code ?? '').trim();
   if (/^[\w-]{1,10}$/.test(club) && club !== team.club_code) {

@@ -38,3 +38,25 @@ export function diffRosters(before: RosterPlayerLike[], after: RosterPlayerLike[
   out.removed = [...old.values()].map((x) => x.p);
   return out;
 }
+
+/**
+ * Ids the new roster leaves empty (LOK, birth year, FIDE id) are taken over from the same player of the previous
+ * version — they were filled by the roster check or the vedoucí, and a re-import of the same source must not erase
+ * them. Matched by LOK, otherwise by name when it is unique in both versions.
+ */
+export function inheritIds<T extends RosterPlayerLike>(after: T[], before: RosterPlayerLike[]): T[] {
+  const count = (list: RosterPlayerLike[], name: string) => list.filter((x) => fold(x.jmeno) === fold(name)).length;
+  const blank = (v: unknown) => v === '' || v == null;
+  return after.map((p) => {
+    const o = !blank(p.lok)
+      ? before.find((x) => x.lok === p.lok)
+      : count(after, p.jmeno) === 1 && count(before, p.jmeno) === 1 ? before.find((x) => fold(x.jmeno) === fold(p.jmeno)) : undefined;
+    if (!o) return p;
+    return {
+      ...p,
+      lok: blank(p.lok) ? o.lok : p.lok,
+      rok: blank(p.rok) ? o.rok : p.rok,
+      fide: blank(p.fide) ? o.fide : p.fide,
+    };
+  });
+}

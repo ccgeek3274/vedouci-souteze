@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deficiencyReport, expectedBase, lookupRoster, narrowCandidates, playerIssues, registryRows, sameName, strikeReason, toggleAccepted, withAccepted, type CheckPlayer, type CzCheck, type CzMember } from '../roster/verify';
+import { deficiencyReport, expectedBase, idsFromCheck, lookupRoster, narrowCandidates, playerIssues, registryRows, sameName, strikeReason, toggleAccepted, withAccepted, type CheckPlayer, type CzCheck, type CzMember } from '../roster/verify';
 import { sameCompetition, type HostingRow } from '../registry';
 
 const member = (over: Partial<CzMember> & Record<string, unknown>) => ({
@@ -227,5 +227,18 @@ describe('narrowCandidates', () => {
   });
   it('confirms a single candidate', () => {
     expect(narrowCandidates({ birth_year: 2005, elo_lok: 1510 }, [three[2]]).matchedBy).toEqual(['rok', 'ELO']);
+  });
+});
+
+describe('idsFromCheck', () => {
+  const found = (fullName: string): CzCheck => ({ status: 'found', member: member({ fullName, birthYear: 1985, fideId: 3301234 }) as CzMember });
+  it('takes birth year and FIDE id of a player found by id with the same name', () => {
+    expect(idsFromCheck({ name: 'Novák Jan' }, found('Novák Jan'))).toEqual({ birth_year: 1985, fide: 3301234 });
+    expect(idsFromCheck({ name: 'Jan Novák ml.' }, found('Novák Jan'))).toEqual({ birth_year: 1985, fide: 3301234 });
+  });
+  it('never from another player (typo in the LOK) or an unresolved one', () => {
+    expect(idsFromCheck({ name: 'Dvořák Petr' }, found('Novák Jan'))).toEqual({ birth_year: null, fide: null });
+    expect(idsFromCheck({ name: 'Novák Jan' }, { status: 'no_id', candidates: [member({}) as CzMember] })).toEqual({ birth_year: null, fide: null });
+    expect(idsFromCheck({ name: 'Novák Jan' }, null)).toEqual({ birth_year: null, fide: null });
   });
 });

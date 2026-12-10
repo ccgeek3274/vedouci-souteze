@@ -1,7 +1,7 @@
 // Roster import: draft (sscr-soupiska v1) → new roster version + team data (contacts, venue, …) + draw requests.
 // Always computable as a dry-run preview first; the UI shows it for manual verification.
 import { guessDrawKind } from '../../shared/draw/check';
-import { diffRosters } from '../../shared/roster/diff';
+import { diffRosters, inheritIds } from '../../shared/roster/diff';
 import type { Contact, ContactRole, RosterImportPreview } from '../../shared/roster/importPreview';
 import { draftWarnings, type DraftContact, type RosterDraft } from '../../shared/roster/draft';
 import { fold } from '../../shared/text';
@@ -37,6 +37,9 @@ export async function previewRosterImport(db: D1Database, team: TeamRow & { boar
   const before = current.results.filter((r) => r.jmeno != null).map((r) => ({
     jmeno: r.jmeno, rok: r.rok ?? '', lok: r.lok ?? '', fide: r.fide ?? '', ozn: r.ozn, z: !!r.z,
   }));
+
+  // Fills the draft in place (applyRosterImport stores the same draft): ids filled since the last version stay.
+  draft.players = inheritIds(draft.players, before);
 
   const teamChanges: RosterImportPreview['teamChanges'] = [];
   const proposed = {
