@@ -131,6 +131,7 @@ export function Overview() {
               <FragmentRow label="Zveřejněné rozlosování" value={c.published ? <ExtLink url={publicUrl} />
                 : <span className="muted">nezveřejněno — zapíná se na kartě <Link to="rozhodci">Nominace rozhodčích</Link></span>} />
               <FragmentRow label="Úvodní zpravodaj" value={<><Link to="zpravodaj/uvodni">otevřít</Link> <BulletinState b={byKey.get('initial')} initial /></>} />
+              <FragmentRow label="AI agent" value={<Link to={`/tokeny?soutez=${c.id}`}>token jen pro tuto soutěž</Link>} />
             </dl>
           )}
         </div>

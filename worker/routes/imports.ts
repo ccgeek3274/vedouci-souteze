@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { authRequired } from '../middleware/auth';
-import { now } from '../lib/db';
+import { now, ownedCompetition } from '../lib/db';
 import {
   COMPETITION_FIELDS, planCompetitionImport, planIsNoop, validateCompetitionImport,
   type CompetitionPlan, type ExistingCompetition,
@@ -72,9 +72,22 @@ imports.post('/competitions', async (c) => {
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
-  const only = c.req.query('only')?.split(',').map((s) => s.trim()).filter(Boolean);
+  let only = c.req.query('only')?.split(',').map((s) => s.trim()).filter(Boolean);
   const userId = c.get('user').id;
-  const plans = planCompetitionImport(doc, await loadExisting(c.env.DB, userId, doc.season), only);
+  let existing = await loadExisting(c.env.DB, userId, doc.season);
+  const scope = c.get('tokenScope');
+  if (scope) {
+    // Token for one competition: the document may only update that competition (matched by season + short), never create.
+    const comp = (await ownedCompetition(c, scope))!;
+    const expected = `${comp.short} ${comp.season}`;
+    if (doc.season !== comp.season || !doc.competitions.some((x) => x.short.trim().toUpperCase() === comp.short.toUpperCase())) {
+      return c.json({ error: `Token je omezen na soutěž ${expected} — dokument ji neobsahuje (sezóna "${doc.season}", soutěže: ${doc.competitions.map((x) => x.short).join(', ') || 'žádné'}). Použijte zkratku ${comp.short} a sezónu ${comp.season}.` }, 400);
+    }
+    existing = existing.filter((e) => e.id === scope);
+    only = [comp.short];
+  }
+  const plans = planCompetitionImport(doc, existing, only);
+  if (scope && plans.some((p) => p.existingId !== scope)) return c.json({ error: 'Token je omezen na jednu soutěž — nelze založit jinou' }, 400);
   const available = doc.competitions.map((x) => ({ short: x.short.toUpperCase(), name: x.name, teams: x.teams?.length ?? null }));
   if (c.req.query('apply') !== 'true') {
     return c.json({ season: doc.season, source: doc.source ?? null, available, plans: plans.map((p) => ({ ...p, noop: planIsNoop(p) })) });

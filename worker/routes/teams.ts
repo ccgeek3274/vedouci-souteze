@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { authRequired } from '../middleware/auth';
-import { CONTACT_ORDER_SQL, now, ownedCompetition, ownedTeam, pick, updateStatement, type TeamRow } from '../lib/db';
+import { CONTACT_ORDER_SQL, now, ownedCompetition, ownedTeam, ownerWhere, pick, updateStatement, type TeamRow } from '../lib/db';
 import { applyRosterImport, previewRosterImport, type ContactRole } from '../lib/rosterImport';
 import { CURRENT_VERSION_SQL, parseAccepted, runRosterCheck, saveRosterCheck } from '../lib/rosterCheck';
 import { TEAM_FIELDS, TEAM_NUMERIC } from './competitions';
@@ -113,11 +113,12 @@ teams.put('/teams/:teamId/contacts', async (c) => {
 
 // Mark a player of the current roster (guest permit / struck / accepted findings) or fix his ids / name — M6 verification.
 teams.patch('/roster-players/:playerId', async (c) => {
+  const w = ownerWhere(c, 'co');
   const row = await c.env.DB.prepare(
     `SELECT rp.id FROM roster_players rp JOIN roster_versions rv ON rv.id = rp.roster_version_id
      JOIN teams t ON t.id = rv.team_id JOIN competitions co ON co.id = t.competition_id
-     WHERE rp.id = ? AND co.owner_id = ?`
-  ).bind(c.req.param('playerId'), c.get('user').id).first();
+     WHERE rp.id = ? AND ${w.sql}`
+  ).bind(c.req.param('playerId'), ...w.binds).first();
   if (!row) return c.json({ error: 'Hráč nenalezen' }, 404);
   const body = await c.req.json<Record<string, unknown>>().catch(() => null);
   const f: Record<string, string | number | null> = pick(body, ['guest_permit', 'struck', 'struck_reason', 'lok', 'fide', 'birth_year'] as const, ['guest_permit', 'struck', 'lok', 'fide', 'birth_year'] as const);
@@ -307,9 +308,10 @@ teams.post('/competitions/:id/requests', async (c) => {
 });
 
 async function ownedRequest(c: any, id: string): Promise<RequestRow | null> {
+  const w = ownerWhere(c, 'co');
   return c.env.DB.prepare(
-    'SELECT r.* FROM requests r JOIN competitions co ON co.id = r.competition_id WHERE r.id = ? AND co.owner_id = ?'
-  ).bind(id, c.get('user').id).first();
+    `SELECT r.* FROM requests r JOIN competitions co ON co.id = r.competition_id WHERE r.id = ? AND ${w.sql}`
+  ).bind(id, ...w.binds).first();
 }
 
 teams.patch('/requests/:reqId', async (c) => {

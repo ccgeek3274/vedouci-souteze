@@ -15,7 +15,8 @@ export type ToolDef = {
 };
 
 export const MCP_INSTRUCTIONS = `Vedoucí soutěže — aplikace vedoucího skupiny soutěže družstev v šachu (ŠSČR, krajské svazy: KP, KS, RP, RS).
-Pracuješ s právy přihlášeného vedoucího; vidíš jen jeho soutěže.
+Pracuješ s právy přihlášeného vedoucího; vidíš jen jeho soutěže. Je-li token omezen na jednu soutěž,
+list_competitions vrátí jen ji: import_competitions ji pak smí jen doplnit (stejná zkratka a sezóna), jinou nezaloží.
 
 Postup:
 1. Soutěž: list_competitions. Neexistuje-li, založ ji z rozpisu / rozdělení družstev přes import_competitions

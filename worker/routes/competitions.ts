@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { authRequired } from '../middleware/auth';
-import { CONTACT_ORDER_SQL, now, ownedCompetition, pick, updateStatement, type TeamRow } from '../lib/db';
+import { CONTACT_ORDER_SQL, now, ownedCompetition, ownerWhere, pick, updateStatement, type TeamRow } from '../lib/db';
 import { LEVELS } from '../../shared/import/competition';
 import { parseStartTime } from '../../shared/startTime';
 import type { AppEnv } from '../types';
@@ -33,13 +33,14 @@ function validate(f: Record<string, unknown>): string | null {
 
 // List of the user's competitions with team counts.
 competitions.get('/', async (c) => {
+  const w = ownerWhere(c, 'c');
   const { results } = await c.env.DB.prepare(
     `SELECT c.id, c.season, c.short, c.name, c.level, c.phase, c.boards, c.chesscz_comp_id, c.updated_at,
             (SELECT COUNT(*) FROM teams t WHERE t.competition_id = c.id AND t.status = 'active') AS team_count,
             (SELECT COUNT(DISTINCT rv.team_id) FROM roster_versions rv JOIN teams t ON t.id = rv.team_id
               WHERE t.competition_id = c.id AND t.status = 'active') AS roster_count
-     FROM competitions c WHERE c.owner_id = ? ORDER BY c.season DESC, c.short`
-  ).bind(c.get('user').id).all();
+     FROM competitions c WHERE ${w.sql} ORDER BY c.season DESC, c.short`
+  ).bind(...w.binds).all();
   return c.json({ competitions: results });
 });
 

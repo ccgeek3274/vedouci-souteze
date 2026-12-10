@@ -22,16 +22,29 @@ export type TeamRow = {
   created_at: number; updated_at: number;
 };
 
+/**
+ * SQL condition "competition is the caller's" for alias `alias` (+ its binds): owner, and the one competition
+ * of a scoped API token (lib/tokenScope.ts). Every ownership lookup must use it.
+ */
+export function ownerWhere(c: Context<AppEnv>, alias: string): { sql: string; binds: string[] } {
+  const scope = c.get('tokenScope');
+  return scope
+    ? { sql: `${alias}.owner_id = ? AND ${alias}.id = ?`, binds: [c.get('user').id, scope] }
+    : { sql: `${alias}.owner_id = ?`, binds: [c.get('user').id] };
+}
+
 export async function ownedCompetition(c: Context<AppEnv>, id: string): Promise<CompetitionRow | null> {
-  return c.env.DB.prepare('SELECT * FROM competitions WHERE id = ? AND owner_id = ?')
-    .bind(id, c.get('user').id).first<CompetitionRow>();
+  const w = ownerWhere(c, 'c');
+  return c.env.DB.prepare(`SELECT * FROM competitions c WHERE c.id = ? AND ${w.sql}`)
+    .bind(id, ...w.binds).first<CompetitionRow>();
 }
 
 export async function ownedTeam(c: Context<AppEnv>, teamId: string): Promise<(TeamRow & { boards: number }) | null> {
+  const w = ownerWhere(c, 'c');
   return c.env.DB.prepare(
     `SELECT t.*, c.boards FROM teams t JOIN competitions c ON c.id = t.competition_id
-     WHERE t.id = ? AND c.owner_id = ?`
-  ).bind(teamId, c.get('user').id).first<TeamRow & { boards: number }>();
+     WHERE t.id = ? AND ${w.sql}`
+  ).bind(teamId, ...w.binds).first<TeamRow & { boards: number }>();
 }
 
 /** Pick only known, string/number-typed keys from an untrusted body. */

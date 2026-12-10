@@ -29,5 +29,7 @@ export type AppEnv = {
   Variables: {
     user: User;
     jwtPayload: JwtPayload;
+    /** Set when the request uses an API token restricted to one competition (lib/tokenScope.ts). */
+    tokenScope?: string;
   };
 };

@@ -40,6 +40,9 @@ Zadání: `doc/vedouci_podklady.md`, produktová specifikace: `doc/PRD.md`.
   jen názvy bez ikony.
 - MCP (`/api/v1/mcp`, `worker/routes/mcp*.ts`): nástroje volají REST znovu přes `app.request` jako uživatel —
   logiku přidávej do REST, ne do MCP. Žádné mazací nástroje, zápisy výchozí náhled (`apply: false`), jen Bearer.
+- API token může být omezen na jednu soutěž (`api_tokens.competition_id`): každý dotaz na vlastnictví skládej přes
+  `ownerWhere` / `ownedCompetition` / `ownedTeam` (`worker/lib/db.ts`), nová route pro omezený token do `scopeAllows`
+  (`worker/lib/tokenScope.ts`). Viz `doc/feat-agent-api.md`.
 - Párování názvů družstev: `teamNameScore` (`shared/text.ts`) — různá písmena družstev (D/E) se nikdy nespárují.
 
 ## chess.cz API

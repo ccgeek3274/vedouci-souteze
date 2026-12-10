@@ -1,7 +1,8 @@
 # Napojení obecného AI agenta
 
-Stav: fáze 1 implementována (kontrola soupisky ve Workeru, MCP s tokenem, `source = 'agent'` + poznámka,
-skill `import-soupiska`). OAuth pro Claude.ai / ChatGPT (bod 5) zatím ne.
+Stav (2026-12-06): fáze 1 implementována a nasazena (kontrola soupisky ve Workeru, MCP s tokenem,
+`source = 'agent'` + poznámka, skill `import-soupiska`), základně vyzkoušena. Detailní testování a dotažení
+odloženo na konec sezóny 2026/27 — viz „Po sezóně“ na konci. OAuth pro Claude.ai / ChatGPT (bod 5) zatím ne.
 
 Cíl: vedoucí soutěže pracuje s **libovolným AI agentem** (Claude.ai, Claude Desktop, Claude Code, ChatGPT, Cursor…)
 bez naklonovaného repa a bez node. Agent založí soutěž z rozpisu a plní ji daty ze soupisek a e-mailů kapitánů.
@@ -42,10 +43,10 @@ uživatel jen přidá URL; postup práce je v `instructions` serveru a popisech 
 | `list_competitions` | `GET /competitions` | existuje |
 | `get_competition(id)` — družstva, stav soupisek, požadavky | `GET /competitions/:id` (+ družstva) | existuje |
 | `import_competitions(json, only, apply)` | `POST /import/competitions` | existuje |
-| `import_roster(competition, draft, team_id?, note, apply)` | `POST /competitions/:id/rosters/import` | existuje, doplnit `source:'agent'` + poznámku |
+| `import_roster(competition, draft, team_id?, note, apply)` | `POST /competitions/:id/rosters/import` | existuje, `source:'agent'` + poznámka |
 | `update_team(team_id, venue?, prezuvky?, contacts?)` | `PATCH /teams/:id`, `PUT /teams/:id/contacts` | existuje |
 | `add_request(competition, team_id, kind, text, …)` | `POST /competitions/:id/requests` | existuje |
-| `verify_roster(team_id)` → nedostatky + kandidáti pro hráče bez ID | `POST /teams/:id/roster-check/run` | nové |
+| `verify_roster(team_id)` → nedostatky + kandidáti pro hráče bez ID | `POST /teams/:id/roster-check/run` | přidáno |
 | `find_player(name)` | `GET /chesscz/members/name?search=` | proxy existuje |
 | `get_team(team_id)` — kontakty, verze soupisky (zdroj, poznámka), hráči | `GET /teams/:id` | přidáno |
 
@@ -58,7 +59,24 @@ soupisky → kontrola → nejasnosti s uživatelem), vždy náhled před `apply`
 - Fáze 1: osobní API token (`vs_…`) v `Authorization: Bearer` — Claude Code, Claude Desktop a většina klientů.
 - Fáze 2: OAuth pro custom connectory Claude.ai / ChatGPT (`@cloudflare/workers-oauth-provider`, přihlášení přes
   stávající Google login / účet s heslem).
-- Volitelně rozsah tokenu (`scope` v `api_tokens`: čtení / import).
+- Token pro jednu soutěž (`api_tokens.competition_id`) — viz níže.
+
+### Token pro jednu soutěž
+Scénář: vedoucí založí prázdnou soutěž (zkratka, sezóna, název, úroveň), v přehledu soutěže klikne na „token jen pro
+tuto soutěž“ (`/tokeny?soutez=<id>`) a token dá agentovi. Agent tak nevidí ani nezmění jiné soutěže.
+- `api_tokens.competition_id` (migrace 0017, `ON DELETE CASCADE` — smazáním soutěže token zanikne). NULL = plný token.
+- Dvě úrovně ochrany:
+  1. `authRequired` u omezeného tokenu pustí jen povolené cesty (`worker/lib/tokenScope.ts`, `scopeAllows`):
+     `/competitions/<své id>/*`, `GET /competitions`, `/teams/*`, `/roster-players/*`, `/requests/*`,
+     `GET /chesscz/*`, `GET /registry*`, `GET /auth/me`, `POST /import/competitions`, `POST /mcp`.
+     Vždy zakázáno: jakýkoli `DELETE`, `/tokens`, `/admin`, `POST /competitions`. Jinak 403.
+  2. Kontrola vlastnictví v SQL přes `ownerWhere` (`worker/lib/db.ts`) přidá `AND c.id = <scope>` — používají ji
+     `ownedCompetition`, `ownedTeam`, `ownedRequest`, PATCH hráče soupisky a seznam soutěží. Družstvo / požadavek
+     z jiné soutěže → 404. **Nové dotazy na vlastnictví musí jít přes `ownerWhere`**, jinak scope obejdou.
+- `POST /import/competitions` s omezeným tokenem: dokument musí obsahovat soutěž se stejnou zkratkou a sezónou
+  (jinak 400 s nápovědou, co se čeká); importuje se jen ona (`only` se přepíše), nikdy se nezaloží nová.
+- MCP beze změny nástrojů — `list_competitions` vrátí jen jednu soutěž, instrukce serveru to agentovi vysvětlí.
+- Omezený token může dál volat proxy chess.cz (sdílený rate-limit), jako dnes každý token.
 
 ## Implementace (fáze 1)
 - `worker/routes/mcp.ts` — JSON-RPC nad `POST /api/v1/mcp`: `initialize` (vyjedná `protocolVersion`, vrací
@@ -122,4 +140,11 @@ OAuth (fáze 2).
 ## Otevřené otázky
 - ~~Stav „co ještě chybí“~~ → `get_competition.todo`.
 - Ukládat originál podkladu (příloha e-mailu) k verzi soupisky? Dnes jen název souboru; D1 na binárky není vhodné (R2).
-- Rozsah tokenu (čtení / import) — zatím ne, každý token má plná práva uživatele (nástroje nic nemažou).
+- ~~Rozsah tokenu~~ → token pro jednu soutěž (viz výše). Rozsah čtení / zápis zatím ne.
+
+## Po sezóně (dotáhnout před sezónou 2027/28)
+1. Detailní test celého scénáře s reálnými podklady (rozpis → družstva → soupisky z e-mailů → `verify_roster` →
+   nejasnosti s uživatelem) v Claude Code i Claude Desktop; opravit, co se ukáže.
+2. OAuth (bod 5) — aby šel server přidat jako custom connector v Claude.ai / ChatGPT bez tokenu v hlavičce.
+3. Rozhodnout otevřené otázky výše (originál podkladu v R2).
+4. Nízká priorita: `/api/v1/openapi.json` + `/llms.txt`.
