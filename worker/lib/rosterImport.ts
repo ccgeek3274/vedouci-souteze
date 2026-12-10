@@ -83,7 +83,16 @@ export async function applyRosterImport(
   preview: RosterImportPreview,
   meta: { source: 'xlsx' | 'json' | 'manual' | 'agent'; filename: string; note?: string; userId: string; competitionId: string }
 ): Promise<{ version: number; unchanged: boolean }> {
-  if (rosterImportIsNoop(preview)) return { version: preview.previousVersion!, unchanged: true };
+  if (rosterImportIsNoop(preview)) {
+    // Same roster: the rating from the source is not part of the version, but keep it as a matching hint.
+    if (preview.previousVersion && draft.players.some((p) => p.eloLok || p.eloFide)) {
+      await db.batch(draft.players.map((p, i) => db.prepare(
+        `UPDATE roster_players SET elo_lok = ?, elo_fide = ? WHERE position = ? AND roster_version_id =
+           (SELECT id FROM roster_versions WHERE team_id = ? AND version = ?)`
+      ).bind(p.eloLok || null, p.eloFide || null, i + 1, team.id, preview.previousVersion)));
+    }
+    return { version: preview.previousVersion!, unchanged: true };
+  }
   const version = (preview.previousVersion ?? 0) + 1;
   const versionId = crypto.randomUUID();
   const t = now();
@@ -103,10 +112,10 @@ export async function applyRosterImport(
     ...draft.players.map((p, i) => {
       const o = carried.get(carryKey(p.lok, p.jmeno));
       return db.prepare(
-        `INSERT INTO roster_players (roster_version_id, position, name, birth_year, lok, fide, flags, base,
+        `INSERT INTO roster_players (roster_version_id, position, name, birth_year, lok, fide, flags, base, elo_lok, elo_fide,
                                      guest_permit, struck, struck_reason, cz_json, cz_checked_at, v_json, v_checked_at, accepted_issues)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(versionId, i + 1, p.jmeno, p.rok || null, p.lok || null, p.fide || null, p.ozn, p.z ? 1 : 0,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(versionId, i + 1, p.jmeno, p.rok || null, p.lok || null, p.fide || null, p.ozn, p.z ? 1 : 0, p.eloLok || null, p.eloFide || null,
         o?.guest_permit ?? 0, o?.struck ?? 0, o?.struck_reason ?? '', o?.cz_json ?? null, o?.cz_checked_at ?? null, o?.v_json ?? null, o?.v_checked_at ?? null, o?.accepted_issues ?? '[]');
     }),
   ];

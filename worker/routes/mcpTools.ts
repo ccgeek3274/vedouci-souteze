@@ -188,7 +188,8 @@ přezůvky, kontakty (nahradí stávající, pokud draft nějaké má) a založ�
 Draft (formát e-soupisky ŠSČR):
 - header.druzstvo = název družstva (podle něj se páruje, není-li team_id), header.oddil, header.soutez
 - players = hráči v pořadí soupisky: jmeno "Příjmení Jméno", rok (rok narození), lok (č. LOK = ID ŠSČR na chess.cz),
-  fide (FIDE ID), ozn = mezerou oddělené značky: K = kapitán, ZK = zástupce kapitána, H = hostující, V = hráč
+  fide (FIDE ID), eloLok / eloFide = rating (národní / FIDE), uvádí-li ho zdroj — pomůže verify_roster vybrat
+  správného hráče na chess.cz u hráčů bez LOK (shodná jména); ozn = mezerou oddělené značky: K = kapitán, ZK = zástupce kapitána, H = hostující, V = hráč
   z vyšší soutěže stejného oddílu (volný), C = cizinec (nejvýše jedna z K/ZK a jedna z H/V/C), z = true pro
   základní sestavu. Neznámé číslo nech prázdné ("") — nedomýšlej ho.
 - zakladCount = velikost základní sestavy (obvykle počet šachovnic soutěže; Z = prvních N hráčů, z nich nejvýše
@@ -217,6 +218,8 @@ Bez team_id a bez jasné shody vrátí needsTeam + kandidáty — zeptej se uži
                   rok: { type: ['integer', 'string'] },
                   lok: { type: ['integer', 'string'] },
                   fide: { type: ['integer', 'string'] },
+                  eloLok: { type: ['integer', 'string'], description: 'národní rating ze zdroje (jen pro dohledání hráče)' },
+                  eloFide: { type: ['integer', 'string'], description: 'FIDE rating ze zdroje (jen pro dohledání hráče)' },
                   ozn: { type: 'string', description: 'K | ZK | H | V | C, mezerou oddělené, nebo ""' },
                   z: { type: 'boolean' },
                 },
@@ -353,7 +356,9 @@ Bez team_id a bez jasné shody vrátí needsTeam + kandidáty — zeptej se uži
     title: 'Kontrola soupisky na chess.cz',
     description: 'Ověří aktuální soupisku družstva na chess.cz a v registrech hostování / cizinců (výsledek se uloží '
       + 'k soupisce v aplikaci) a vrátí nedostatky po hráčích: registrace, jméno vs. LOK, značky H/C, základní sestava Z, '
-      + 'potvrzení hostování. Hráči bez LOK mají candidates (shoda jména na chess.cz) — vyřeš je s uživatelem a soupisku '
+      + 'potvrzení hostování. Hráči bez LOK mají candidates (shoda jména na chess.cz, s rokem narození, oddílem, '
+      + 'registrací a ELO); server je zúží podle roku narození a ELO ze soupisky (eloLok/eloFide v draftu, tolerance ±30) — '
+      + 'matchedBy říká podle čeho. Jediný kandidát s matchedBy je silná shoda. Kandidáty vyřeš s uživatelem a soupisku '
       + 'naimportuj znovu s LOK. Odsouhlasené nedostatky (vedoucím v aplikaci) se nevracejí. Trvá jednotky až desítky sekund.',
     inputSchema: { type: 'object', properties: { team_id: { type: 'string' } }, required: ['team_id'] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

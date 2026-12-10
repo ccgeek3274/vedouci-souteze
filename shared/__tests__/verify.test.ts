@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deficiencyReport, expectedBase, lookupRoster, playerIssues, registryRows, sameName, strikeReason, toggleAccepted, withAccepted, type CheckPlayer, type CzCheck, type CzMember } from '../roster/verify';
+import { deficiencyReport, expectedBase, lookupRoster, narrowCandidates, playerIssues, registryRows, sameName, strikeReason, toggleAccepted, withAccepted, type CheckPlayer, type CzCheck, type CzMember } from '../roster/verify';
 import { sameCompetition, type HostingRow } from '../registry';
 
 const member = (over: Partial<CzMember> & Record<string, unknown>) => ({
@@ -36,6 +36,14 @@ describe('lookupRoster', () => {
     expect(r.checks.map((c) => c?.status)).toEqual(['found', 'found', 'found', 'not_found', 'no_id']);
     expect(r.checks[1]?.member?.clubId).toBe('12003');
     expect(r.checks[4]?.candidates?.map((m) => m.czeId)).toEqual([300]);
+  });
+
+  it('picks the same-named candidate by rating before cutting the list to 5', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => member({ czeId: 500 + i, fullName: 'Černý Jan ', birthYear: 1990, czeStdElo: 1400 + i * 100 }));
+    const get7 = async (path: string) => (path.startsWith('/members/name') ? many : []);
+    const r = await lookupRoster([player({ name: 'Černý Jan', lok: null, birth_year: null, elo_lok: 1995 })], null, get7);
+    expect(r.checks[0]?.candidates?.map((m) => m.czeId)).toEqual([506]);
+    expect(r.checks[0]?.matchedBy).toEqual(['ELO']);
   });
 
   it('returns a partial result when chess.cz fails', async () => {
@@ -187,5 +195,37 @@ describe('accepted findings', () => {
   it('toggling keeps only texts still found', () => {
     expect(toggleAccepted(issues, issues[1].text)).toEqual([issues[1].text]);
     expect(toggleAccepted(withAccepted(issues, [issues[0].text, 'stará zpráva']), issues[0].text)).toEqual([]);
+  });
+});
+
+describe('narrowCandidates', () => {
+  const m = (lok: number, birthYear: number | null, czeStdElo: number | null, fideStdElo: number | null = null): CzMember => ({
+    fullName: 'Novák Jan', birthYear, czeId: lok, fideId: null, clubId: '', clubName: '', registration: 'aktivní', feeYear: null, czeStdElo, fideStdElo,
+  });
+  const three = [m(1, 1980, 1650), m(2, 1980, 1820), m(3, 2005, 1500)];
+
+  it('keeps all candidates without hints', () => {
+    expect(narrowCandidates({ birth_year: null }, three)).toEqual({ candidates: three, matchedBy: [] });
+  });
+  it('narrows by birth year, then by rating within the tolerance', () => {
+    const r = narrowCandidates({ birth_year: 1980, elo_lok: 1830 }, three);
+    expect(r.candidates.map((c) => c.czeId)).toEqual([2]);
+    expect(r.matchedBy).toEqual(['rok', 'ELO']);
+  });
+  it('uses the FIDE rating too', () => {
+    const r = narrowCandidates({ birth_year: null, elo_fide: 1640 }, [m(1, 1980, null, 1650), m(2, 1980, 1820, 1800)]);
+    expect(r.candidates.map((c) => c.czeId)).toEqual([1]);
+    expect(r.matchedBy).toEqual(['ELO']);
+  });
+  it('skips a step that would leave nobody (typo on the roster)', () => {
+    const r = narrowCandidates({ birth_year: 1999, elo_lok: 1500 }, three);
+    expect(r.candidates.map((c) => c.czeId)).toEqual([3]);
+    expect(r.matchedBy).toEqual(['ELO']);
+  });
+  it('rating outside the tolerance does not match', () => {
+    expect(narrowCandidates({ birth_year: null, elo_lok: 1700 }, three).candidates).toHaveLength(3);
+  });
+  it('confirms a single candidate', () => {
+    expect(narrowCandidates({ birth_year: 2005, elo_lok: 1510 }, [three[2]]).matchedBy).toEqual(['rok', 'ELO']);
   });
 });

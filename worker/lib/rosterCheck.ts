@@ -79,7 +79,14 @@ export type PlayerReport = {
   status: CzCheck['status'] | null;
   /** chess.cz record (found) or candidates by name (no LOK) — to resolve with the user. */
   chesscz?: string;
-  candidates?: { name: string; birthYear: number | null; lok: number | null; fide: number | null; club: string }[];
+  candidates?: {
+    name: string; birthYear: number | null; lok: number | null; fide: number | null; club: string; registration: string;
+    eloLok: number | null; eloFide: number | null;
+  }[];
+  /** no_id: candidates were narrowed by birth year / rating from the roster (exactly one left = strong match). */
+  matchedBy?: string[];
+  /** no_id: total number of same-named candidates when more than the 5 listed. */
+  candidateCount?: number;
   issues: Issue[];
 };
 
@@ -99,7 +106,12 @@ export function rosterReport(players: StoredPlayer[], team: Pick<TeamRow, 'club_
       checked: !!cz, status: cz?.status ?? null,
       ...(cz?.member ? { chesscz: describeMember(cz.member) } : {}),
       ...(cz?.status === 'no_id' ? {
-        candidates: (cz.candidates ?? []).map((m) => ({ name: m.fullName, birthYear: m.birthYear, lok: m.czeId, fide: m.fideId, club: m.clubName })),
+        candidates: (cz.candidates ?? []).map((m) => ({
+          name: m.fullName, birthYear: m.birthYear, lok: m.czeId, fide: m.fideId, club: m.clubName, registration: m.registration,
+          eloLok: m.czeStdElo, eloFide: m.fideStdElo,
+        })),
+        ...(cz.matchedBy?.length ? { matchedBy: cz.matchedBy } : {}),
+        ...(cz.candidateCount ? { candidateCount: cz.candidateCount } : {}),
       } : {}),
       issues,
     };

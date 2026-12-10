@@ -27,6 +27,10 @@ export type CzCheck = {
   status: 'found' | 'not_found' | 'no_id';
   member?: CzMember;
   candidates?: CzMember[];
+  /** no_id: what narrowed the same-named candidates down (birth year, rating from the roster source). */
+  matchedBy?: ('rok' | 'ELO')[];
+  /** no_id: number of candidates before the list was cut to 5 (only when more). */
+  candidateCount?: number;
   /** Registry rows of the player (by LOK; pending hosting rows by name). Undefined = registries not loaded. */
   hosting?: HostingRow[];
   foreigner?: ForeignerRow[];
@@ -47,7 +51,34 @@ export type CheckPlayer = {
   fide: number | null;
   flags: string;
   guest_permit: number;
+  /** Rating from the roster source — only a hint for picking among same-named candidates. */
+  elo_lok?: number | null;
+  elo_fide?: number | null;
 };
+
+/** Max difference between the roster's rating and the current one on chess.cz (the source may use an older list). */
+export const ELO_TOLERANCE = 30;
+
+/**
+ * Narrow same-named chess.cz candidates of a player without LOK by birth year, then by rating (±ELO_TOLERANCE,
+ * national or FIDE). A step that would leave no candidate is skipped (the roster may have a typo).
+ */
+export function narrowCandidates(
+  p: Pick<CheckPlayer, 'birth_year' | 'elo_lok' | 'elo_fide'>,
+  candidates: CzMember[],
+): { candidates: CzMember[]; matchedBy: ('rok' | 'ELO')[] } {
+  let list = candidates;
+  const matchedBy: ('rok' | 'ELO')[] = [];
+  const step = (by: 'rok' | 'ELO', keep: (m: CzMember) => boolean) => {
+    const f = list.filter(keep);
+    if (f.length && f.length < list.length) { list = f; matchedBy.push(by); }
+    else if (f.length && list.length === 1) matchedBy.push(by);   // the single candidate confirmed
+  };
+  if (p.birth_year) step('rok', (m) => m.birthYear === p.birth_year);
+  const near = (a: number | null | undefined, b: number | null) => !!a && !!b && Math.abs(a - b) <= ELO_TOLERANCE;
+  if (p.elo_lok || p.elo_fide) step('ELO', (m) => near(p.elo_lok, m.czeStdElo) || near(p.elo_fide, m.fideStdElo));
+  return { candidates: list, matchedBy };
+}
 
 /** Async GET of a whitelisted chess.cz path (through the proxy); null = not found. */
 export type ChessczGetter = (path: string) => Promise<unknown>;
@@ -137,7 +168,14 @@ export async function lookupRoster(
     const found = asArray(await get(`/members/name?search=${encodeURIComponent(q)}`) as any)
       .map((m) => toCzMember(m))
       .filter((m) => sameName(p.name, m.fullName));
-    return { status: 'no_id', candidates: found.slice(0, 5) };
+    const n = narrowCandidates(p, found);
+    // Registered players first — a roster rarely lists someone without a valid registration.
+    const sorted = [...n.candidates].sort((a, b) => Number(fold(b.registration) === 'aktivni') - Number(fold(a.registration) === 'aktivni'));
+    return {
+      status: 'no_id', candidates: sorted.slice(0, 5),
+      ...(n.matchedBy.length ? { matchedBy: n.matchedBy } : {}),
+      ...(sorted.length > 5 ? { candidateCount: sorted.length } : {}),
+    };
   };
 
   try {
@@ -306,7 +344,7 @@ export function playerIssues(p: CheckPlayer & { base?: number }, check: CzCheck 
     const c = check.candidates ?? [];
     out.push({
       level: 'bad',
-      text: 'chybí č. LOK' + (c.length === 1 ? ` — na chess.cz ${describeMember(c[0])}` : c.length > 1 ? ` — na chess.cz ${c.length} hráči tohoto jména` : ' — na chess.cz nenalezen'),
+      text: 'chybí č. LOK' + (c.length === 1 ? ` — na chess.cz ${describeMember(c[0])}${check.matchedBy?.length ? ` (shoda: jméno, ${check.matchedBy.join(', ')})` : ''}` : c.length > 1 ? ` — na chess.cz ${check.candidateCount ?? c.length} hráči tohoto jména` : ' — na chess.cz nenalezen'),
     });
   } else if (check?.status === 'not_found') {
     out.push({ level: 'bad', text: `${p.lok ? `č. LOK ${p.lok}` : `FIDE ID ${p.fide}`} na chess.cz nenalezeno` });

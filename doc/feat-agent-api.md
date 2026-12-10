@@ -98,6 +98,14 @@ tuto soutěž“ (`/tokeny?soutez=<id>`) a token dá agentovi. Agent tak nevidí
   (odpověď na otevřenou otázku — agent podle toho navrhne další krok).
 - `verify_roster` vrací jen hráče s nedostatky / neověřené, OK hráče jako počet (krátká odpověď). Odsouhlasené
   nedostatky a vyškrtnutí hráči se nevracejí (stejně jako web).
+- Hráči bez LOK — kandidáti podle jména (`lookupRoster`): server je zúží (`narrowCandidates`, `shared/roster/verify.ts`)
+  podle roku narození a ratingu ze zdroje soupisky (`eloLok` / `eloFide` v draftu → `roster_players.elo_lok/elo_fide`,
+  migrace 0018), tolerance ±30 (zdroj může mít starší listinu). Krok, který by nenechal nikoho, se přeskočí (překlep
+  na soupisce). Zúžení proběhne před ořezem na 5 kandidátů; aktivní registrace první; `candidateCount` = celkový
+  počet, je-li jich víc. Kandidáti nesou rok, oddíl, registraci a ELO (národní i FIDE), `matchedBy` říká, podle čeho
+  se zúžilo — jediný kandidát s `matchedBy` je silná shoda (web nabídne „Doplnit LOK“). LOK se sám **nezapisuje**,
+  potvrzuje uživatel. Rating ze zdroje není součástí verze soupisky (diff ho ignoruje); re-import téže soupisky jen
+  s ratingem verzi nevytvoří, ale rating k hráčům uloží.
 
 ### Kontrola soupisky na serveru
 `worker/lib/rosterCheck.ts`: `runRosterCheck` = `lookupRoster` (`shared/roster/verify.ts`) nad `chessczGet`

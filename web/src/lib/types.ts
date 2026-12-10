@@ -40,6 +40,7 @@ export type CompetitionDetail = { competition: Competition; rounds: Round[]; tea
 export type RosterPlayer = {
   id: number; position: number; name: string; birth_year: number | null; lok: number | null; fide: number | null;
   flags: string; base: number; guest_permit: number; struck: number; struck_reason: string;
+  elo_lok?: number | null; elo_fide?: number | null;   // rating from the roster source (matching hint)
   cz: CzCheck | null; cz_checked_at: number | null;
   v: VCheck | null; v_checked_at: number | null;
   accepted?: string[]; // accepted roster check findings (issue texts)
