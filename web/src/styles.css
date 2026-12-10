@@ -471,3 +471,9 @@ input.input.copy-input { width: 100%; }
 .contact-filter { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 14px; }
 .contacts-table td { vertical-align: top; }
 .contacts-table .contact-line { white-space: nowrap; }
+
+/* Tokens page: how to connect an AI agent */
+.agent-setup ol { padding-left: 22px; margin: 0 0 14px; }
+.agent-setup li { margin-bottom: 6px; line-height: 1.5; }
+.agent-setup .copy-input { font-family: var(--mono); font-size: 12px; }
+.agent-setup .copy-field { margin-bottom: 8px; }

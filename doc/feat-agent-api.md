@@ -113,9 +113,12 @@ ukazuje „AI agent“ ve výběru verzí a upozornění s poznámkou agenta. CL
 totéž (draft přepsaný agentem v Claude Code), `verify-soupiska <team_id>` = serverová kontrola.
 
 ### Připojení
-Stránka API tokeny ukazuje URL a příkaz pro Claude Code
-(`claude mcp add --transport http vedouci-souteze https://…/api/v1/mcp --header "Authorization: Bearer vs_…"`);
-klienti bez vlastních hlaviček přes `npx mcp-remote … --header …`. Claude.ai / ChatGPT custom connector potřebuje
+Stránka API tokeny (`web/src/components/AgentSetup.tsx`) má úvod pro začátečníky (co je MCP, kroky: token → konfigurace
+agenta → restart → ověřovací dotaz) a záložky s návodem pro Claude Code, Claude Desktop (`mcp-remote`, token v `env`
+kvůli mezeře v argumentu na Windows), Gemini CLI, Codex CLI (`http_headers` v `config.toml`), Cursor, VS Code
+(`inputs` → token se do souboru nepíše) a webové chaty (zatím ne, OAuth). Po vytvoření tokenu se do návodů doplní.
+Formát Gemini CLI a Codex CLI ověřen v jejich dokumentaci (12/2026); Cursor a VS Code podle dřívější znalosti,
+neodzkoušeno. Claude.ai / ChatGPT custom connector potřebuje
 OAuth (fáze 2).
 
 ### Edge cases

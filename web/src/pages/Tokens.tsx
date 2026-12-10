@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorText } from '../lib/api';
 import { czDateTime } from '../lib/format';
 import type { CompetitionListItem } from '../lib/types';
+import { AgentSetup } from '../components/AgentSetup';
 
 type Token = {
   id: string; name: string; created_at: number; last_used_at: number | null;
@@ -13,7 +14,6 @@ type Token = {
 
 // Personal API tokens for Claude Code skills (import-rozpis, import-soupiska), scripts and AI agents (MCP).
 export function Tokens() {
-  const mcpUrl = `${window.location.origin}/api/v1/mcp`;
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tokens'], queryFn: () => api.get<{ tokens: Token[] }>('/tokens') });
   const competitions = useQuery({ queryKey: ['competitions'], queryFn: () => api.get<{ competitions: CompetitionListItem[] }>('/competitions') });
@@ -72,23 +72,7 @@ export function Tokens() {
           kontakty a požadavky. Nezaloží jinou soutěž, nic nesmaže a nedostane se k tokenům. Se smazáním soutěže zanikne i token.
         </p>
       </div>
-      <div className="card-strip"><h2>AI agent (MCP)</h2>
-        <span className="helper">Založení soutěže z rozpisu, soupisky v libovolném formátu, údaje z e-mailů kapitánů</span></div>
-      <div className="card-body">
-        <p className="helper-text" style={{ marginTop: 0 }}>
-          Agent (Claude Code, Claude Desktop, Cursor…) se připojí jako MCP server s vaším tokenem a pracuje s vašimi
-          soutěžemi. Zápisy vždy nejdřív ukáže jako náhled; nic nemaže. Soupisky od agenta jsou v detailu družstva označené
-          „AI agent“ i s jeho poznámkou — zkontrolujte je.
-        </p>
-        <div className="helper-text">URL serveru:</div>
-        <div className="mono" style={{ wordBreak: 'break-all', marginBottom: 10 }}>{mcpUrl}</div>
-        <div className="helper-text">Claude Code:</div>
-        <div className="mono" style={{ wordBreak: 'break-all', marginBottom: 10 }}>
-          claude mcp add --transport http vedouci-souteze {mcpUrl} --header "Authorization: Bearer {created ?? 'vs_…'}"
-        </div>
-        <div className="helper-text">Ostatní klienti: HTTP (Streamable HTTP) server s hlavičkou <span className="mono">Authorization: Bearer vs_…</span>;
-          klienti bez podpory hlaviček přes <span className="mono">npx mcp-remote {mcpUrl} --header "Authorization: Bearer vs_…"</span>.</div>
-      </div>
+      <AgentSetup token={created} />
     </div>
   );
 }
